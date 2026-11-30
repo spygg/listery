@@ -21,7 +21,7 @@ Listery 的插件是**普通动态库**，接口是**纯 C 的 ABI**：不传 C+
 | 插件目录 | 可执行文件同目录下的 `plugins/`（便携版就是解压目录；安装版是安装目录） |
 | 识别后缀 | Windows `*.dll`、Linux `*.so`、macOS `*.dylib`（也接受 `*.so`） |
 | 入口符号 | `listery_plugin_v1`（C 链接，返回 `const ListeryPluginV1 *`） |
-| 版本校验 | 宿主接受 `apiVersion` 1 或 2：1.x 老插件照常加载，2 版新增表头排序回调；超出范围拒绝加载并在设置页显示原因 |
+| 版本校验 | 宿主接受 `apiVersion` 1、2 或 3：1.x 老插件照常加载，2 版新增表头排序回调，3 版新增直接激活回调 `activate`；超出范围拒绝加载并在设置页显示原因 |
 | 重复 id | 后加载的同 id 插件会被跳过 |
 | 卸载 | 插件在进程生命周期内常驻，不支持热卸载；「禁用」只是不再调用它 |
 
@@ -42,6 +42,7 @@ typedef struct ListeryPluginV1 {
     void (*cancelQuery)(unsigned long long requestId);
     int  (*configure)(void *nativeParentWindow);        // 可选，可填 NULL
     int  (*setResultSort)(const char *columnKey, int ascending);  // API 2 可选，可填 NULL
+    int  (*activate)(void);                             // API 3 可选，可填 NULL，见下节
 } ListeryPluginV1;
 ```
 
@@ -124,6 +125,7 @@ if (g_host->setResultColumns && g_host->addResultRow) {
 | `url:https://...` | 用系统默认浏览器打开 |
 | `run:完整路径` | 用系统默认方式打开该路径 |
 | `open:完整路径` | 在文件管理器里定位该文件 |
+| `plugin:插件id` | 激活另一个插件（相当于按它的热键 / 点托盘菜单） |
 | 空 / NULL | 只收起面板，不执行动作 |
 
 > 对 `run:` / `open:` 的行，面板右键菜单会自动提供「打开所在目录」「复制」「复制路径到剪贴板」。
@@ -155,6 +157,29 @@ g_host->httpGet(g_host->context, url,
 - 主键支持 `A–Z`、`0–9`、`F1–F12`、`Space`、`Enter`、`Tab`、`Esc`、`Home`、`End`、`Insert`、`Del`；
 - 修饰键**严格匹配**：登记 `Alt+E` 后，`Ctrl+Alt+E` 不会触发；
 - 用户可在「设置 → 插件管理…」里改热键或清空（清空后只能从托盘的「插件」子菜单进入）。
+
+### 直接激活：activate（API 3）
+
+截图、录屏这类工具不需要查询面板。插件在描述符末尾提供 `activate` 后，宿主在命中插件热键
+或点击托盘「插件」菜单时会**先隐藏搜索面板**，再直接调用它（GUI 线程）：
+
+```c
+static int pluginActivate(void)
+{
+    /* 在这里运行自己的模态界面，返回 0 表示已处理 */
+    return 0;
+}
+
+static const ListeryPluginV1 kPlugin = {
+    LISTERY_PLUGIN_API_VERSION,
+    /* … */
+    pluginActivate   /* 返回非 0 时宿主回退到普通查询会话 */
+};
+```
+
+- 老宿主（`apiVersion < 3`）不会读取这个字段，插件仍可正常加载；
+- 宿主会跳过自己的窗口，插件抓屏时不必额外过滤；
+- 插件也可以在自己的查询结果里用 `plugin:<id>` 动作跳到另一个插件。
 
 ## 最小插件
 
@@ -192,7 +217,8 @@ static const ListeryPluginV1 kPlugin = {
     "com.example.echo", "回音", "1.0.0", "把输入原样返回一遍",
     "Alt+E",                       // 默认热键
     pluginInit, pluginShutdown, pluginBeginQuery, pluginCancelQuery, nullptr,
-    nullptr                        // setResultSort：不支持表头排序
+    nullptr,                       // setResultSort：不支持表头排序
+    nullptr                        // activate：不直接激活，只走查询面板
 };
 
 extern "C" LISTERY_PLUGIN_EXPORT const ListeryPluginV1 *LISTERY_PLUGIN_CALL
@@ -221,7 +247,7 @@ target_include_directories(my_plugin PRIVATE <sdk 目录>)
 
 ## 已知限制
 
-- 目前只有**查询型插件**一种形态（`beginQuery`），暂不支持常驻面板、后台任务或自定义结果样式；
+- 插件形态有**查询型**（`beginQuery`）和**直接激活型**（API 3 的 `activate`，如截图插件）两种；暂不支持常驻面板、后台任务或自定义结果样式；
 - 插件进程内常驻，不支持热更新（换文件后需重启 Listery）；
 - `configure` 收到的是原生窗口句柄，插件需要自己画界面（不要依赖 Qt）；
 - Linux 下 Wayland 会话拿不到全局按键，热键不可用（托盘菜单仍可进入插件）。

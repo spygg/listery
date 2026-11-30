@@ -81,6 +81,11 @@ private:
     void createTrayIcon();
     /** 进入插件会话：填好占位提示；文件搜索这类插件会顺带预热索引。 */
     void startPluginSession(const QString &pluginId, const QString &displayName);
+    /**
+     * 直接激活带界面的插件（截图等）。成功返回 true；插件不支持或失败时返回 false，
+     * 调用方可以回退到普通查询会话。
+     */
+    bool activatePlugin(const QString &pluginId);
     /** 按当前插件状态重建托盘“插件”子菜单（热键/启用状态变化后调用）。 */
     void rebuildPluginMenu();
     bool setupSingleInstance();
@@ -159,4 +164,6 @@ private:
     /** 面板正在使用时推迟扫描的次数上限，避免无限让位。 */
     int m_scanDeferred = 0;
     bool m_silentStart = false;
+    /** 防止激活插件时 processEvents 再次投递热键导致重入。 */
+    bool m_pluginActivating = false;
 };

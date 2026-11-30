@@ -2012,7 +2012,8 @@ const ListeryPluginV1 kPlugin = {
     pluginBeginQuery,
     pluginCancelQuery,
     pluginConfigure,
-    pluginSetResultSort};
+    pluginSetResultSort,
+    nullptr};
 
 } // namespace
 

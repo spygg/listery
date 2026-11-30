@@ -252,6 +252,10 @@ int PluginHost::loadFromDirectory(const QString &directory, QString *errorMessag
         entry->info.defaultHotkey = QString::fromUtf8(api->defaultHotkey ? api->defaultHotkey : "");
         entry->info.hotkey = entry->info.defaultHotkey;
         entry->info.hasConfigUi = api->configure != nullptr;
+        // 老插件（apiVersion < 3）的描述符没有 activate 字段，必须先看版本再读，
+        // 否则会越过结构体末尾读到随机内存。
+        entry->info.activatable =
+            api->apiVersion >= 3 && api->activate != nullptr;
         entry->info.loaded = true;
         entry->info.enabled = enabledFilter ? enabledFilter(entry->info.id) : true;
 
@@ -454,6 +458,20 @@ bool PluginHost::configure(const QString &id, void *nativeParentWindow)
     for (auto &plugin : m_plugins) {
         if (plugin->info.id == id && plugin->api && plugin->api->configure)
             return plugin->api->configure(nativeParentWindow) == 0;
+    }
+    return false;
+}
+
+bool PluginHost::activate(const QString &id)
+{
+    for (auto &plugin : m_plugins) {
+        if (plugin->info.id != id || !plugin->info.enabled || !plugin->info.initialized)
+            continue;
+        if (plugin->api == nullptr || plugin->api->apiVersion < 3
+            || plugin->api->activate == nullptr) {
+            return false;
+        }
+        return plugin->api->activate() == 0;
     }
     return false;
 }

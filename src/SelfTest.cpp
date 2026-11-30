@@ -955,6 +955,10 @@ int SelfTest::run()
         bool filesearchFound = false;
         bool filesearchLoaded = false;
         QString filesearchHotkey;
+        bool screenshotFound = false;
+        bool screenshotLoaded = false;
+        QString screenshotHotkey;
+        bool screenshotActivatable = false;
         for (const PluginInfo &info : plugins) {
             if (info.id == QStringLiteral("com.listery.translator")) {
                 translatorFound = true;
@@ -970,6 +974,11 @@ int SelfTest::run()
                 filesearchFound = true;
                 filesearchLoaded = info.loaded;
                 filesearchHotkey = info.defaultHotkey;
+            } else if (info.id == QStringLiteral("com.listery.screenshot")) {
+                screenshotFound = true;
+                screenshotLoaded = info.loaded;
+                screenshotHotkey = info.defaultHotkey;
+                screenshotActivatable = info.activatable;
             }
         }
         check(translatorFound,
@@ -1002,6 +1011,15 @@ int SelfTest::run()
         check(host.pluginForHotkey(QStringLiteral("Alt+S"))
                   == QStringLiteral("com.listery.filesearch"),
               QStringLiteral("按 Alt+S 能反查到文件搜索插件"));
+        check(screenshotFound, QStringLiteral("plugins 目录里发现截图插件"));
+        check(screenshotLoaded, QStringLiteral("截图插件初始化成功"));
+        check(screenshotHotkey.compare(QStringLiteral("Alt+C"), Qt::CaseInsensitive) == 0,
+              QStringLiteral("截图插件默认热键为 Alt+C（实际 %1）").arg(screenshotHotkey));
+        check(host.pluginForHotkey(QStringLiteral("Alt+C"))
+                  == QStringLiteral("com.listery.screenshot"),
+              QStringLiteral("按 Alt+C 能反查到截图插件"));
+        check(screenshotActivatable,
+              QStringLiteral("截图插件声明了 activate()，可直接拉起界面（API v3）"));
 #endif
         host.setEnabled(QStringLiteral("com.listery.translator"), false);
         check(host.pluginForHotkey(QStringLiteral("Alt+E")).isEmpty(),
@@ -1155,6 +1173,10 @@ int SelfTest::run()
                   == QStringLiteral("File Search"),
               QStringLiteral("插件名跟随英文界面：%1")
                   .arg(Localization::pluginText(QStringLiteral("文件搜索"))));
+        check(Localization::pluginText(QStringLiteral("截图"))
+                  == QStringLiteral("Screenshot"),
+              QStringLiteral("截图插件名跟随英文界面：%1")
+                  .arg(Localization::pluginText(QStringLiteral("截图"))));
         check(QCoreApplication::translate("AppController", "%1（%2）")
                   == QStringLiteral("%1 (%2)"),
               QStringLiteral("托盘插件菜单的热键格式跟随语言"));

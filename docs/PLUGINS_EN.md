@@ -22,7 +22,7 @@ Qt 5.15 and Qt 6 builds of Listery.
 | Folder | `plugins/` next to the executable (the extracted folder for the portable build, the install folder for the setup build) |
 | Extensions | Windows `*.dll`, Linux `*.so`, macOS `*.dylib` (`*.so` accepted too) |
 | Entry symbol | `listery_plugin_v1` (C linkage, returns `const ListeryPluginV1 *`) |
-| Version check | The host accepts `apiVersion` 1 or 2: 1.x plugins keep loading, 2 adds the header-sort callback; anything else is rejected with the reason shown in Settings |
+| Version check | The host accepts `apiVersion` 1, 2 or 3: 1.x plugins keep loading, 2 adds the header-sort callback, 3 adds the direct-activation `activate` callback; anything else is rejected with the reason shown in Settings |
 | Duplicate id | A second plugin with the same id is skipped |
 | Unloading | Plugins stay loaded for the process lifetime; "disabled" only means they are no longer called |
 
@@ -43,6 +43,7 @@ typedef struct ListeryPluginV1 {
     void (*cancelQuery)(unsigned long long requestId);
     int  (*configure)(void *nativeParentWindow);        // optional, may be NULL
     int  (*setResultSort)(const char *columnKey, int ascending);  // API 2, optional, may be NULL
+    int  (*activate)(void);                             // API 3, optional, may be NULL (see below)
 } ListeryPluginV1;
 ```
 
@@ -130,6 +131,7 @@ Rules (please follow them):
 | `url:https://...` | Open in the default browser |
 | `run:full path` | Open the path with the system default handler |
 | `open:full path` | Reveal the file in the file manager |
+| `plugin:plugin id` | Activate another plugin (same as pressing its hotkey / using the tray menu) |
 | empty / NULL | Just close the panel |
 
 > For rows with `run:` / `open:`, the right-click menu also offers “Open containing folder”, “Copy” and “Copy path to clipboard”.
@@ -161,6 +163,30 @@ g_host->httpGet(g_host->context, url,
 - Keys: `A–Z`, `0–9`, `F1–F12`, `Space`, `Enter`, `Tab`, `Esc`, `Home`, `End`, `Insert`, `Del`;
 - Modifiers match **exactly**: with `Alt+E` registered, `Ctrl+Alt+E` does not trigger;
 - Users can reassign or clear the hotkey in Settings → Plugin Manager… (cleared = only reachable from the tray's Plugins submenu).
+
+### Direct activation: activate (API 3)
+
+Tools such as screenshots or screen recorders don't need the query panel. Once a plugin
+provides `activate` at the end of its descriptor, the host **hides the launcher first** and
+then calls it directly (GUI thread) when the plugin hotkey or the tray Plugins item is used:
+
+```c
+static int pluginActivate(void)
+{
+    /* run your own modal UI here; return 0 when handled */
+    return 0;
+}
+
+static const ListeryPluginV1 kPlugin = {
+    LISTERY_PLUGIN_API_VERSION,
+    /* … */
+    pluginActivate   /* a non-zero return makes the host fall back to a normal query session */
+};
+```
+
+- Older hosts (`apiVersion < 3`) never read this field, so the plugin still loads there;
+- The host hides its own windows first, so a capture plugin does not need extra filtering;
+- A plugin can also jump to another plugin from its own results with the `plugin:<id>` action.
 
 ## Minimal plugin
 
@@ -198,7 +224,8 @@ static const ListeryPluginV1 kPlugin = {
     "com.example.echo", "Echo", "1.0.0", "Echoes whatever you type",
     "Alt+E",
     pluginInit, pluginShutdown, pluginBeginQuery, pluginCancelQuery, nullptr,
-    nullptr                        // setResultSort: header sorting not supported
+    nullptr,                       // setResultSort: header sorting not supported
+    nullptr                        // activate: no direct activation, query panel only
 };
 
 extern "C" LISTERY_PLUGIN_EXPORT const ListeryPluginV1 *LISTERY_PLUGIN_CALL
@@ -227,7 +254,7 @@ target_include_directories(my_plugin PRIVATE <sdk dir>)
 
 ## Known limitations
 
-- Only **query plugins** exist today (`beginQuery`); no persistent panels, background tasks or custom row rendering;
+- Plugins can be **query plugins** (`beginQuery`) or **direct-activation plugins** (API 3 `activate`, like the screenshot plugin); no persistent panels, background tasks or custom row rendering yet;
 - Plugins stay loaded for the process lifetime (restart Listery to pick up a new file);
 - `configure` receives a native window handle — draw your own UI, don't rely on Qt;
 - On Linux, Wayland sessions cannot observe global keys, so hotkeys don't work there (the tray menu still opens plugins).

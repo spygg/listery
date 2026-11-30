@@ -36,6 +36,7 @@ A Listary-style quick launcher written in Qt / C++: index every executable → d
 | **Smart scanning** | Per-volume adaptive scheduling: volumes with no software back off automatically; on Linux it just reads the locate snapshot |
 | **EN↔ZH translator** | `Alt+E` opens the translator plugin: type English for Chinese, Chinese for English, press Enter to copy the result |
 | **File search** | `Alt+S` opens the file search plugin: a compact self-built index that returns folders as well as files (folders first, followed by their contents, just like Everything), with Everything-style configurable columns (Name / Path / Size / Date Modified …), `ext:` / `path:` / `full:` / `re:` filters and wildcard paths like `D:\*keyword*`; click or press Enter to open a result. The panel can be pinned, and clicking a column header sorts the list (Everything-style) |
+| **Screenshot (Windows)** | `Alt+C` opens the screenshot tool directly: capture the desktop, a window or a region, annotate with rectangles / ellipses / arrows / pen / text, then copy to the clipboard or save as PNG / JPEG / BMP |
 | **Plugins** | Pure-C plugin ABI: plugins need no Qt and no OpenSSL, so anyone can extend Listery — see the [plugin guide](docs/PLUGINS_EN.md) |
 | **Auto-update** | Checks the latest GitHub Release automatically (semantic version compare, so `1.10.0 > 1.2.0` works); shows a tray notification and opens the release page on click |
 | **Log rotation** | Keeps only the last 3 days of logs, trimmed on startup — never grows without bound |
@@ -57,6 +58,7 @@ A Listary-style quick launcher written in Qt / C++: index every executable → d
 | `Double Ctrl` | Show / hide the launcher |
 | `Alt+E` | Open the EN↔ZH translator plugin (reassignable in Plugin Manager) |
 | `Alt+S` | Open the file search plugin (reassignable in Plugin Manager) |
+| `Alt+C` | Take a screenshot (desktop / window / region, Windows) |
 | `↑` `↓` `PgUp` `PgDn` | Move through results |
 | `Enter` / mouse click | Launch the selected result |
 | `Ctrl + Enter` | Reveal it in the file manager |
@@ -73,6 +75,7 @@ They need **no Qt and no OpenSSL** — the host performs network requests on the
 | --- | --- | --- |
 | EN↔ZH translator (`translator`) | `Alt+E` | Youdao dictionary suggest API, both directions, whole sentences too; Enter copies the result. Switch backends with `LISTERY_TRANSLATOR_ENDPOINT=google` |
 | File search (`filesearch`) | `Alt+S` | Compact self-built index that finds folders too (folders first, followed by their contents), Everything-style columns, `ext:pdf` / `path:project` filters plus `re:` regex, `full:` path search and `D:\*keyword*` wildcards; click or press Enter to open a result |
+| Screenshot (`screenshot`, Windows only) | `Alt+C` | Skips the launcher and opens a full-screen capture overlay: desktop, window or region. The editor offers rectangles, ellipses, arrows, a pen and text with undo, then copies to the clipboard (CF_DIB + PNG) or saves as PNG / JPEG / BMP |
 
 - Settings → Plugin Manager… opens a standalone dialog to enable/disable each plugin, reassign its hotkey (`Alt+E`, `Ctrl+Shift+F1`, …), and open plugin-provided settings;
 - The translator plugins accept a custom lookup URL: open `translator.ini` / `french.ini` from Plugin Manager, set `url=https://example.com/lookup?q={query}` and optionally `format=youdao|google|text`; changes apply on the next query;
@@ -82,6 +85,7 @@ They need **no Qt and no OpenSSL** — the host performs network requests on the
 - **Pin the result panel**: the `Pin` button at the right edge of the search box (also Settings → pin results) keeps the panel open after you open a result or switch between the app and file-search plugins, which is handy when picking several files. `Esc` still closes it, and the pin preference is kept for the next invocation. The state lives in `ui/pinResults` and survives restarts;
 - **Click a column header to sort (Everything-style)**: clicking Name / Path / Size / Date Modified / Date Created / Extension sorts on that column. Clicking the same header flips the direction; switching to another column starts ascending. A blue triangle marks the active column (up = ascending, down = descending) and sortable headers show a pointing-hand cursor. Each click re-runs the query and writes `sort_mode` / `sort_desc` to `filesearch.ini`, so the choice survives queries and restarts; `!sort name|size|mtime|ctime|path|dir|ext [asc|desc]` edits the same settings;
 - The tray's Plugins submenu opens a plugin directly (fallback when hotkeys are unavailable);
+- The screenshot plugin uses the API v3 `activate()` hook to run its own Win32 UI without the query panel: `Alt+C` by default, then click Region / Window / Desktop or press `1` / `2` / `3`; `Esc` or right-click cancels. In the editor, `Ctrl+Z` undoes, `Ctrl+C` copies, `Ctrl+S` saves, and `R` / `E` / `A` / `P` / `T` switch tools;
 - To write your own: [plugin guide](docs/PLUGINS_EN.md) ([中文](docs/PLUGINS.md)) with a minimal sample, the action protocol and a CMake template;
 - Load failures never pop a dialog — the reason is shown in Plugin Manager, and plugin logs go to `logs/YYYYMMDD.txt`.
 
@@ -231,6 +235,7 @@ listery/
 ├─ sdk/listery_plugin_api.h        # plugin ABI (pure C, shipped for third-party devs)
 ├─ plugins/translator/             # bundled plugin: EN<->ZH translator (zero deps)
 ├─ plugins/filesearch/             # bundled plugin: file search (compact index, Windows)
+├─ plugins/screenshot/             # bundled plugin: screenshot (Win32 + GDI+, Windows)
 ├─ installer/windows/listery.iss   # Inno Setup script
 ├─ src/
 │  ├─ main.cpp                 entry point, single instance, preview & selftest switches

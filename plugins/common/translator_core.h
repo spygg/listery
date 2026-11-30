@@ -1000,7 +1000,8 @@ static const ListeryPluginV1 kPlugin = {
 #else
     nullptr, // 非 Windows 平台没有内置编辑器，配置文件在首次加载时生成
 #endif
-    nullptr // setResultSort：翻译结果不支持表头排序
+    nullptr, // setResultSort：翻译结果不支持表头排序
+    nullptr  // activate：翻译插件只走查询面板
 };
 
 extern "C" LISTERY_PLUGIN_EXPORT const ListeryPluginV1 *LISTERY_PLUGIN_CALL listery_plugin_v1(void)

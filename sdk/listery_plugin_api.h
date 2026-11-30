@@ -25,9 +25,10 @@
 
 /*
  * 1 → 2：列定义增加可选的排序键后缀，插件描述符末尾增加 setResultSort。
- * 宿主仍接受 apiVersion 1 的老插件（老插件没有排序键，表头保持只读）。
+ * 2 → 3：插件描述符末尾增加 activate：热键 / 托盘菜单可直接拉起插件自己的界面
+ *        （截图、录屏这类不需要查询面板的工具）。宿主仍接受 1、2 版老插件。
  */
-#define LISTERY_PLUGIN_API_VERSION 2
+#define LISTERY_PLUGIN_API_VERSION 3
 
 /* -------------------------------------------------------------------------- */
 /* 导出宏 / Export macros                                                      */
@@ -199,6 +200,16 @@ typedef struct ListeryPluginV1 {
      * 老插件该字段为 NULL，宿主不会调用。
      */
     int(LISTERY_PLUGIN_CALL *setResultSort)(const char *columnKey, int ascending);
+
+    /*
+     * 可选扩展：直接激活（apiVersion >= 3，追加在结构体末尾）。
+     *
+     * 命中插件热键或从托盘“插件”菜单点击时，宿主不再打开查询面板，而是直接
+     * 调用这里。插件可以在 GUI 线程里运行自己的模态界面（如截图选择、编辑器）。
+     * 返回 0 表示已处理（宿主不再打开面板）；非 0 表示失败，宿主会回退到普通
+     * 查询会话。老插件没有这个字段，宿主读取前会先检查 apiVersion。
+     */
+    int(LISTERY_PLUGIN_CALL *activate)(void);
 } ListeryPluginV1;
 
 /**
@@ -215,6 +226,7 @@ typedef const ListeryPluginV1 *(LISTERY_PLUGIN_CALL *ListeryPluginEntry)(void);
  *   "url:<url>"     用系统默认浏览器打开 <url>
  *   "run:<path>"    启动 <path>（可执行文件）
  *   "open:<path>"   在文件管理器里显示 <path>
+ *   "plugin:<id>"   激活指定插件（相当于点击它的热键 / 托盘菜单）
  *   空 / NULL       Enter 不执行动作（只隐藏面板）
  */
 

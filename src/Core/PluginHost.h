@@ -56,6 +56,8 @@ struct PluginInfo
     bool initialized = false;
     QString error;
     bool hasConfigUi = false;
+    /** 插件提供 activate()：热键/托盘菜单可直接拉起自己的界面，不进入查询面板。 */
+    bool activatable = false;
 };
 
 Q_DECLARE_METATYPE(PluginRow)
@@ -94,6 +96,12 @@ public:
 
     /** 打开插件自带的设置界面（无界面则返回 false）。 */
     bool configure(const QString &id, void *nativeParentWindow);
+
+    /**
+     * 直接激活插件（截图、录屏这类自带界面的工具）。
+     * 只有 apiVersion >= 3 且提供 activate() 的插件才支持；返回 false 时调用方可回退到查询会话。
+     */
+    bool activate(const QString &id);
 
     /**
      * 把表头点击转换给插件（列视图排序）。

@@ -805,5 +805,13 @@ Vous pouvez ouvrir la recherche depuis le menu de la zone de notification.</tran
         <source>输入法语给汉语，输入汉语给法语；回车把译文复制到剪贴板</source>
         <translation>Saisissez du français pour obtenir du chinois, ou du chinois pour obtenir du français ; Entrée copie la traduction dans le presse-papiers.</translation>
     </message>
+    <message>
+        <source>截图</source>
+        <translation>Capture d'écran</translation>
+    </message>
+    <message>
+        <source>桌面 / 窗口 / 区域截图；截图后可标注、复制到剪贴板或保存为图片</source>
+        <translation>Capture du bureau, d'une fenêtre ou d'une zone ; annotez le résultat, copiez-le dans le presse-papiers ou enregistrez-le comme image.</translation>
+    </message>
 </context>
 </TS>

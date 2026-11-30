@@ -805,5 +805,13 @@ You can open the search box from the tray menu.</translation>
         <source>输入法语给汉语，输入汉语给法语；回车把译文复制到剪贴板</source>
         <translation>Enter French to translate to Chinese, or Chinese to French; press Enter to copy the translation to the clipboard.</translation>
     </message>
+    <message>
+        <source>截图</source>
+        <translation>Screenshot</translation>
+    </message>
+    <message>
+        <source>桌面 / 窗口 / 区域截图；截图后可标注、复制到剪贴板或保存为图片</source>
+        <translation>Capture the desktop, a window or a region; annotate the result, copy it to the clipboard or save it as an image.</translation>
+    </message>
 </context>
 </TS>

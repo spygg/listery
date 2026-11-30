@@ -22,6 +22,7 @@
 #include <QDesktopServices>
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLocale>
@@ -263,7 +264,7 @@ void AppController::refreshPluginHotkeys()
 
 void AppController::onHotkeyTriggered(const QString &hotkey)
 {
-    if (!m_plugins)
+    if (!m_plugins || m_pluginActivating)
         return;
     const QString pluginId = m_plugins->pluginForHotkey(hotkey);
     if (pluginId.isEmpty())
@@ -272,7 +273,33 @@ void AppController::onHotkeyTriggered(const QString &hotkey)
     const PluginInfo info = m_plugins->info(pluginId);
     if (!info.initialized)
         return;
+    if (info.activatable && activatePlugin(pluginId))
+        return;
     startPluginSession(pluginId, info.name);
+}
+
+bool AppController::activatePlugin(const QString &pluginId)
+{
+    if (!m_plugins || m_pluginActivating)
+        return false;
+
+    const PluginInfo info = m_plugins->info(pluginId);
+    if (!info.enabled || !info.initialized || !info.activatable)
+        return false;
+
+    m_pluginActivating = true;
+
+    // 截图这类插件会直接抓屏：先把搜索面板收起来并让窗口系统完成一次重绘，
+    // 否则面板会被截进图里。ExcludeUserInputEvents 防止 processEvents 重入热键。
+    if (m_window && m_window->isVisible()) {
+        m_window->hideNow();
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        QThread::msleep(40);
+    }
+
+    const bool handled = m_plugins->activate(pluginId);
+    m_pluginActivating = false;
+    return handled;
 }
 
 void AppController::startPluginSession(const QString &pluginId, const QString &displayName)
@@ -297,6 +324,17 @@ void AppController::onPluginAction(const QString &action)
 {
     if (action.isEmpty())
         return;
+
+    // plugin:<id>：结果行直接激活另一个插件（截图插件在查询会话里的兜底入口）。
+    if (action.startsWith(QStringLiteral("plugin:"))) {
+        const QString targetId = action.mid(7);
+        if (!activatePlugin(targetId)) {
+            const PluginInfo target = m_plugins ? m_plugins->info(targetId) : PluginInfo();
+            if (target.initialized)
+                startPluginSession(targetId, target.name);
+        }
+        return;
+    }
 
     // copyfile: 把文件本身放进剪贴板（Windows 上是 CF_HDROP，可直接在资源管理器粘贴）
     if (action.startsWith(QStringLiteral("copyfile:"))) {
@@ -399,6 +437,8 @@ void AppController::rebuildPluginMenu()
         const QString pluginId = info.id;
         connect(action, &QAction::triggered, this, [this, pluginId]() {
             const PluginInfo target = m_plugins->info(pluginId);
+            if (target.activatable && activatePlugin(pluginId))
+                return;
             startPluginSession(pluginId, target.name);
         });
     }

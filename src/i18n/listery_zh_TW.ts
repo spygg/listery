@@ -805,5 +805,13 @@
         <source>输入法语给汉语，输入汉语给法语；回车把译文复制到剪贴板</source>
         <translation>輸入法語給漢語，輸入漢語給法語；Enter 將譯文複製到剪貼簿。</translation>
     </message>
+    <message>
+        <source>截图</source>
+        <translation>截圖</translation>
+    </message>
+    <message>
+        <source>桌面 / 窗口 / 区域截图；截图后可标注、复制到剪贴板或保存为图片</source>
+        <translation>桌面 / 視窗 / 區域截圖；截圖後可標註、複製到剪貼簿或儲存為圖片。</translation>
+    </message>
 </context>
 </TS>
