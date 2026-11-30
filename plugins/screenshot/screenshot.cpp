@@ -2,8 +2,9 @@
  * Listery 截图插件 / Screenshot plugin（仅 Windows）
  *
  *  - Alt+C 直接拉起，不经过搜索面板；
- *  - 支持桌面、窗口、区域三种截图方式；
+ *  - 支持桌面、窗口、区域三种截图方式（窗口只截客户区，不含标题栏和边框）；
  *  - 截图后可矩形 / 椭圆 / 箭头 / 画笔 / 文字标注，支持撤销；
+ *  - 编辑器为无系统标题栏的窗口，拖动工具栏空白处移动，双击最大化/还原；
  *  - 一键复制到系统剪贴板（CF_DIB + PNG），或保存为 PNG / JPEG / BMP；
  *  - 纯 Win32 + GDI+，不依赖 Qt，符合 Listery 插件 ABI。
  */
@@ -413,6 +414,24 @@ bool windowBounds(HWND hwnd, RECT *rect)
     return true;
 }
 
+// 窗口模式下只截客户区：把 GetClientRect(0,0) 映射到屏幕坐标，
+// 这样标题栏、边框以及最小化/最大化/关闭按钮都不会进入截图。
+bool windowClientBounds(HWND hwnd, RECT *rect)
+{
+    RECT client;
+    if (!GetClientRect(hwnd, &client))
+        return false;
+    POINT origin = {0, 0};
+    POINT farPt = {client.right, client.bottom};
+    if (!ClientToScreen(hwnd, &origin) || !ClientToScreen(hwnd, &farPt))
+        return false;
+    rect->left = origin.x;
+    rect->top = origin.y;
+    rect->right = farPt.x;
+    rect->bottom = farPt.y;
+    return rect->right > rect->left && rect->bottom > rect->top;
+}
+
 bool isCapturableWindow(HWND hwnd, POINT point)
 {
     if (hwnd == nullptr || !IsWindowVisible(hwnd) || IsIconic(hwnd))
@@ -451,7 +470,7 @@ bool windowAtPoint(POINT point, RECT *rect)
     for (HWND hwnd = GetTopWindow(nullptr); hwnd != nullptr;
          hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
         if (isCapturableWindow(hwnd, point))
-            return windowBounds(hwnd, rect);
+            return windowClientBounds(hwnd, rect) || windowBounds(hwnd, rect);
     }
     return false;
 }
@@ -1782,6 +1801,24 @@ LRESULT CALLBACK editorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
+    case WM_NCHITTEST: {
+        // 无标题栏窗口：工具栏空白处及画布外的深色区域都可拖动窗口；
+        // 按钮和画布仍按客户区处理，不影响点击标注。
+        if (state == nullptr)
+            break;
+        POINT point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        ScreenToClient(hwnd, &point);
+        if (!PtInRect(&state->canvasRect, point)
+            && hitEditorButton(state, point) == nullptr)
+            return HTCAPTION;
+        break;
+    }
+    case WM_NCLBUTTONDBLCLK:
+        if (wParam == HTCAPTION) {
+            ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+            return 0;
+        }
+        break;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT:
@@ -2135,7 +2172,9 @@ bool showEditor(CapturedImage image)
     int clientHeight = toolbarHeight + displayHeight + margin * 2;
     clientHeight = std::min(clientHeight, workHeight);
 
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    // 无系统标题栏：去掉 WS_CAPTION/WS_SYSMENU/WS_MINIMIZEBOX，
+    // 工具栏空白处可拖动（见 editorProc 的 WM_NCHITTEST），Esc / 「关闭」按钮退出。
+    const DWORD style = WS_POPUP | WS_BORDER;
     const DWORD exStyle = WS_EX_TOPMOST;
     RECT windowRect = {0, 0, clientWidth, clientHeight};
     AdjustWindowRectEx(&windowRect, style, FALSE, exStyle);
