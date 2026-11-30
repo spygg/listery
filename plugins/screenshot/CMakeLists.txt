@@ -39,6 +39,7 @@ target_link_libraries(listery_screenshot PRIVATE
     shell32
     comdlg32
     ole32
+    imm32
 )
 
 if(MSVC)

@@ -28,6 +28,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <imm.h>
 #include <gdiplus.h>
 #include <objidl.h>
 
@@ -70,7 +71,6 @@ FontFamily *g_fontFamily = nullptr;
 
 const wchar_t *kOverlayClass = L"ListeryScreenshotOverlay";
 const wchar_t *kEditorClass = L"ListeryScreenshotEditor";
-const wchar_t *kTextDialogClass = L"ListeryScreenshotTextDialog";
 
 const int kIdRegion = 1;
 const int kIdWindow = 2;
@@ -1171,6 +1171,14 @@ struct EditorState
     bool drawing = false;
     POINT dragStart = {0, 0};
 
+    // 文字工具直接画布输入：editingText 为 true 时，键盘输入写入
+    // annotations[editingIndex].text。composing / composition 保存输入法的
+    // 组字过程，在画布上预览；提交的文字仍由 WM_CHAR 落入 text。
+    bool editingText = false;
+    size_t editingIndex = 0;
+    bool composing = false;
+    std::wstring composition;
+
     std::wstring status;
     DWORD statusUntil = 0;
 
@@ -1212,6 +1220,27 @@ PointF clientToImage(const EditorState *state, POINT point)
     x = clampFloat(x, 0.0f, static_cast<float>(state->image.width));
     y = clampFloat(y, 0.0f, static_cast<float>(state->image.height));
     return PointF(x, y);
+}
+
+/** 文字光标位置（图像坐标，含输入法正在组的字），用于画布预览与候选窗定位。 */
+PointF textCaretImagePos(Graphics &g, const EditorState *state)
+{
+    if (!state->editingText || state->editingIndex >= state->annotations.size())
+        return PointF(0.0f, 0.0f);
+
+    const Annotation &editing = state->annotations[state->editingIndex];
+    Font font(uiFontFamily(), editing.fontSize,
+              Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    std::wstring measure = editing.text;
+    measure += state->composition;
+    Gdiplus::REAL width = 0.0f;
+    if (!measure.empty()) {
+        RectF bounds;
+        g.MeasureString(measure.c_str(), static_cast<INT>(measure.size()),
+                        &font, PointF(0.0f, 0.0f), &bounds);
+        width = bounds.Width;
+    }
+    return PointF(editing.textPos.X + width, editing.textPos.Y);
 }
 
 void drawAnnotation(Graphics &g, const Annotation &annotation)
@@ -1499,6 +1528,52 @@ void paintEditor(EditorState *state)
                 drawAnnotation(g, state->annotations[i]);
             if (state->drawing)
                 drawAnnotation(g, state->current);
+
+            if (state->editingText
+                && state->editingIndex < state->annotations.size()) {
+                const Annotation &editing = state->annotations[state->editingIndex];
+                Font caretFont(uiFontFamily(), editing.fontSize,
+                               Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+
+                // 输入法组字过程：画在已提交文字之后并加下划线。
+                if (!state->composition.empty()) {
+                    Gdiplus::REAL compositionX = editing.textPos.X;
+                    if (!editing.text.empty()) {
+                        RectF bounds;
+                        g.MeasureString(editing.text.c_str(),
+                                        static_cast<INT>(editing.text.size()),
+                                        &caretFont, PointF(0.0f, 0.0f), &bounds);
+                        compositionX += bounds.Width;
+                    }
+                    SolidBrush compositionBrush(editing.color);
+                    g.DrawString(state->composition.c_str(),
+                                 static_cast<INT>(state->composition.size()),
+                                 &caretFont, PointF(compositionX, editing.textPos.Y),
+                                 &compositionBrush);
+                    Gdiplus::REAL compositionWidth = 0.0f;
+                    RectF compositionBounds;
+                    g.MeasureString(state->composition.c_str(),
+                                    static_cast<INT>(state->composition.size()),
+                                    &caretFont, PointF(0.0f, 0.0f),
+                                    &compositionBounds);
+                    compositionWidth = compositionBounds.Width;
+                    Gdiplus::REAL underlineY =
+                        editing.textPos.Y + editing.fontSize * 1.1f;
+                    Pen underline(editing.color,
+                                  std::max(1.0f, editing.fontSize * 0.03f));
+                    g.DrawLine(&underline, compositionX, underlineY,
+                               compositionX + compositionWidth, underlineY);
+                }
+
+                const PointF caret = textCaretImagePos(g, state);
+                if ((GetTickCount() / 500) % 2 == 0) {
+                    Pen caretPen(editing.color,
+                                 std::max(1.0f, editing.fontSize * 0.06f));
+                    g.DrawLine(&caretPen, caret.X + 1.0f, caret.Y,
+                               caret.X + 1.0f,
+                               caret.Y + editing.fontSize * 1.15f);
+                }
+            }
             g.Restore(saved);
         }
 
@@ -1526,213 +1601,6 @@ void paintEditor(EditorState *state)
     DeleteObject(buffer);
     DeleteDC(memory);
     EndPaint(state->hwnd, &paint);
-}
-
-struct TextDialogState
-{
-    HWND hwnd = nullptr;
-    HWND edit = nullptr;
-    HWND okButton = nullptr;
-    HWND cancelButton = nullptr;
-    std::wstring text;
-    bool accepted = false;
-    bool closed = false;
-    float scale = 1.0f;
-    HFONT font = nullptr;
-    WNDPROC oldEditProc = nullptr;
-};
-
-LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    TextDialogState *state = reinterpret_cast<TextDialogState *>(
-        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-
-    if (message == WM_KEYDOWN && wParam == VK_RETURN) {
-        SendMessageW(GetParent(hwnd), WM_COMMAND,
-                     MAKEWPARAM(IDOK, BN_CLICKED), 0);
-        return 0;
-    }
-    if (message == WM_KEYDOWN && wParam == VK_ESCAPE) {
-        SendMessageW(GetParent(hwnd), WM_COMMAND,
-                     MAKEWPARAM(IDCANCEL, BN_CLICKED), 0);
-        return 0;
-    }
-    if (state != nullptr && state->oldEditProc != nullptr)
-        return CallWindowProcW(state->oldEditProc, hwnd, message, wParam, lParam);
-    return DefWindowProcW(hwnd, message, wParam, lParam);
-}
-
-void layoutTextDialog(TextDialogState *state)
-{
-    RECT client;
-    GetClientRect(state->hwnd, &client);
-    const float scale = state->scale;
-    const int margin = static_cast<int>(16 * scale);
-    const int buttonWidth = static_cast<int>(80 * scale);
-    const int buttonHeight = static_cast<int>(32 * scale);
-    const int editHeight = static_cast<int>(34 * scale);
-    const int gap = static_cast<int>(8 * scale);
-
-    if (state->edit != nullptr) {
-        MoveWindow(state->edit, margin, margin,
-                   client.right - margin * 2, editHeight, TRUE);
-    }
-    const int buttonY = client.bottom - margin - buttonHeight;
-    if (state->cancelButton != nullptr) {
-        MoveWindow(state->cancelButton, client.right - margin - buttonWidth,
-                   buttonY, buttonWidth, buttonHeight, TRUE);
-    }
-    if (state->okButton != nullptr) {
-        MoveWindow(state->okButton,
-                   client.right - margin - buttonWidth * 2 - gap,
-                   buttonY, buttonWidth, buttonHeight, TRUE);
-    }
-}
-
-LRESULT CALLBACK textDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    TextDialogState *state = reinterpret_cast<TextDialogState *>(
-        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-
-    switch (message) {
-    case WM_NCCREATE: {
-        CREATESTRUCTW *create = reinterpret_cast<CREATESTRUCTW *>(lParam);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA,
-                          reinterpret_cast<LONG_PTR>(create->lpCreateParams));
-        return TRUE;
-    }
-    case WM_CREATE: {
-        if (state == nullptr)
-            return -1;
-        const int fontHeight = -MulDiv(10, static_cast<int>(96 * state->scale), 72);
-        state->font = CreateFontW(fontHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                                  DEFAULT_PITCH | FF_DONTCARE,
-                                  L"Microsoft YaHei UI");
-        state->edit = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", L"",
-            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-            0, 0, 100, 30, hwnd, reinterpret_cast<HMENU>(1001),
-            g_instance, nullptr);
-        state->okButton = CreateWindowExW(
-            0, L"BUTTON", L"确定",
-            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-            0, 0, 80, 32, hwnd, reinterpret_cast<HMENU>(IDOK),
-            g_instance, nullptr);
-        state->cancelButton = CreateWindowExW(
-            0, L"BUTTON", L"取消",
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            0, 0, 80, 32, hwnd, reinterpret_cast<HMENU>(IDCANCEL),
-            g_instance, nullptr);
-
-        if (state->font != nullptr) {
-            SendMessageW(state->edit, WM_SETFONT,
-                         reinterpret_cast<WPARAM>(state->font), TRUE);
-            SendMessageW(state->okButton, WM_SETFONT,
-                         reinterpret_cast<WPARAM>(state->font), TRUE);
-            SendMessageW(state->cancelButton, WM_SETFONT,
-                         reinterpret_cast<WPARAM>(state->font), TRUE);
-        }
-        SetWindowLongPtrW(state->edit, GWLP_USERDATA,
-                          reinterpret_cast<LONG_PTR>(state));
-        state->oldEditProc = reinterpret_cast<WNDPROC>(
-            SetWindowLongPtrW(state->edit, GWLP_WNDPROC,
-                              reinterpret_cast<LONG_PTR>(textEditProc)));
-        layoutTextDialog(state);
-        return 0;
-    }
-    case WM_SIZE:
-        if (state != nullptr)
-            layoutTextDialog(state);
-        return 0;
-    case WM_COMMAND:
-        if (state == nullptr)
-            break;
-        if (LOWORD(wParam) == IDOK) {
-            const int length = GetWindowTextLengthW(state->edit);
-            std::vector<wchar_t> buffer(static_cast<size_t>(length) + 1);
-            GetWindowTextW(state->edit, buffer.data(), length + 1);
-            state->text.assign(buffer.data(), static_cast<size_t>(length));
-            state->accepted = true;
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        if (LOWORD(wParam) == IDCANCEL) {
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        break;
-    case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
-    case WM_DESTROY:
-        if (state != nullptr) {
-            state->closed = true;
-            if (state->font != nullptr) {
-                DeleteObject(state->font);
-                state->font = nullptr;
-            }
-        }
-        return 0;
-    default:
-        break;
-    }
-    return DefWindowProcW(hwnd, message, wParam, lParam);
-}
-
-bool promptText(HWND parent, float scale, std::wstring *result)
-{
-    if (!ensureWindowClass(kTextDialogClass, textDialogProc))
-        return false;
-
-    TextDialogState state;
-    state.scale = scale;
-    const int clientWidth = static_cast<int>(440 * scale);
-    const int clientHeight = static_cast<int>(150 * scale);
-    RECT windowRect = {0, 0, clientWidth, clientHeight};
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-    const DWORD exStyle = WS_EX_TOPMOST | WS_EX_CONTROLPARENT;
-    AdjustWindowRectEx(&windowRect, style, FALSE, exStyle);
-    const int windowWidth = windowRect.right - windowRect.left;
-    const int windowHeight = windowRect.bottom - windowRect.top;
-
-    RECT parentRect;
-    GetWindowRect(parent, &parentRect);
-    const int x = parentRect.left + ((parentRect.right - parentRect.left) - windowWidth) / 2;
-    const int y = parentRect.top + ((parentRect.bottom - parentRect.top) - windowHeight) / 2;
-
-    HWND hwnd = CreateWindowExW(exStyle, kTextDialogClass, L"输入文字", style,
-                                x, y, windowWidth, windowHeight,
-                                parent, nullptr, g_instance, &state);
-    if (hwnd == nullptr)
-        return false;
-
-    state.hwnd = hwnd;
-    EnableWindow(parent, FALSE);
-    activateWindow(hwnd);
-    SetFocus(state.edit);
-    SendMessageW(state.edit, EM_SETSEL, 0, -1);
-
-    while (!state.closed) {
-        MSG message;
-        if (!GetMessageW(&message, nullptr, 0, 0))
-            break;
-        if (!IsDialogMessageW(hwnd, &message)) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-
-    if (IsWindow(hwnd))
-        DestroyWindow(hwnd);
-    EnableWindow(parent, TRUE);
-    SetForegroundWindow(parent);
-    SetFocus(parent);
-
-    if (state.accepted && result != nullptr)
-        *result = state.text;
-    return state.accepted;
 }
 
 std::unique_ptr<Bitmap> renderFinal(EditorState *state)
@@ -1812,6 +1680,85 @@ void copyEditor(EditorState *state)
     showStatus(state, L"已复制到剪贴板");
 }
 
+// 结束画布上的文字输入。keep 为 false 或内容为空时丢弃该条标注。
+void finishTextEdit(EditorState *state, bool keep)
+{
+    if (!state->editingText)
+        return;
+    state->editingText = false;
+    if (state->composing) {
+        // 组字中途结束输入：取消输入法里的组合状态，避免下次输入接着上一次的拼音。
+        HIMC imc = ImmGetContext(state->hwnd);
+        if (imc != nullptr) {
+            ImmNotifyIME(imc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            ImmReleaseContext(state->hwnd, imc);
+        }
+    }
+    state->composing = false;
+    state->composition.clear();
+    if (state->editingIndex < state->annotations.size()) {
+        const bool drop = !keep
+                          || state->annotations[state->editingIndex].text.empty();
+        if (drop) {
+            state->annotations.erase(
+                state->annotations.begin()
+                + static_cast<std::vector<Annotation>::difference_type>(
+                    state->editingIndex));
+        }
+    }
+    state->editingIndex = 0;
+}
+
+void pasteIntoTextEdit(EditorState *state)
+{
+    if (!state->editingText || state->editingIndex >= state->annotations.size())
+        return;
+    if (!OpenClipboard(state->hwnd))
+        return;
+    std::wstring pasted;
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    if (data != nullptr) {
+        const wchar_t *text = static_cast<const wchar_t *>(GlobalLock(data));
+        if (text != nullptr) {
+            for (const wchar_t *p = text; *p != L'\0'; ++p) {
+                if (*p != L'\r' && *p != L'\n')
+                    pasted.push_back(*p);
+            }
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+    if (pasted.empty())
+        return;
+    state->annotations[state->editingIndex].text += pasted;
+    InvalidateRect(state->hwnd, nullptr, FALSE);
+}
+
+/** 把输入法候选窗定位到画布上的文字光标处。 */
+void positionCompositionWindow(HWND hwnd, const EditorState *state)
+{
+    HIMC imc = ImmGetContext(hwnd);
+    if (imc == nullptr)
+        return;
+
+    HDC dc = GetDC(hwnd);
+    if (dc != nullptr) {
+        Graphics g(dc);
+        const PointF caret = textCaretImagePos(g, state);
+        POINT point = {
+            state->imageX + static_cast<LONG>(caret.X * state->imageScale),
+            state->imageY + static_cast<LONG>(caret.Y * state->imageScale)
+        };
+        ClientToScreen(hwnd, &point);
+        COMPOSITIONFORM form = {};
+        form.dwStyle = CFS_POINT;
+        form.ptCurrentPos = point;
+        ImmSetCompositionWindow(imc, &form);
+        ReleaseDC(hwnd, dc);
+    }
+    ImmReleaseContext(hwnd, imc);
+}
+
 LRESULT CALLBACK editorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     EditorState *state = reinterpret_cast<EditorState *>(
@@ -1884,6 +1831,7 @@ LRESULT CALLBACK editorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         if (state == nullptr)
             break;
         SetFocus(hwnd);
+        finishTextEdit(state, true);
         POINT point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         EditorButton *button = hitEditorButton(state, point);
         if (button != nullptr) {
@@ -1912,19 +1860,18 @@ LRESULT CALLBACK editorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
         const PointF imagePoint = clientToImage(state, point);
         if (state->tool == ToolText) {
-            std::wstring text;
-            if (promptText(hwnd, state->uiScale, &text) && !text.empty()) {
-                Annotation annotation;
-                annotation.tool = ToolText;
-                annotation.color = state->color;
-                annotation.width = state->lineWidth;
-                annotation.text = text;
-                annotation.textPos = imagePoint;
-                annotation.fontSize =
-                    std::max(16.0f, static_cast<float>(state->image.width) * 0.018f);
-                state->annotations.push_back(annotation);
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
+            Annotation annotation;
+            annotation.tool = ToolText;
+            annotation.color = state->color;
+            annotation.width = state->lineWidth;
+            annotation.textPos = imagePoint;
+            annotation.fontSize =
+                std::max(16.0f, static_cast<float>(state->image.width) * 0.018f);
+            state->annotations.push_back(annotation);
+            state->editingText = true;
+            state->editingIndex = state->annotations.size() - 1;
+            showStatus(state, L"直接输入文字：回车确认，Esc 取消，Ctrl+V 粘贴");
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
 
@@ -1951,9 +1898,98 @@ LRESULT CALLBACK editorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
+    case WM_IME_SETCONTEXT:
+        // 组字串由画布自己绘制，隐藏输入法自带的组合窗口，只保留候选窗。
+        if (wParam == TRUE && state != nullptr && state->editingText)
+            lParam &= ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW);
+        break;
+    case WM_IME_STARTCOMPOSITION:
+        if (state != nullptr && state->editingText) {
+            state->composing = true;
+            state->composition.clear();
+            positionCompositionWindow(hwnd, state);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        break; // 交给 DefWindowProc 创建默认组合窗口
+    case WM_IME_COMPOSITION: {
+        if (state != nullptr && state->editingText && (lParam & GCS_COMPSTR)) {
+            HIMC imc = ImmGetContext(hwnd);
+            if (imc != nullptr) {
+                const int bytes = ImmGetCompositionStringW(
+                    imc, GCS_COMPSTR, nullptr, 0);
+                const int unit = static_cast<int>(sizeof(wchar_t));
+                if (bytes > 0 && bytes % unit == 0) {
+                    std::vector<wchar_t> buffer(
+                        static_cast<size_t>(bytes / unit) + 1, L'\0');
+                    ImmGetCompositionStringW(imc, GCS_COMPSTR, buffer.data(),
+                                             static_cast<DWORD>(bytes));
+                    state->composition.assign(buffer.data());
+                } else {
+                    state->composition.clear();
+                }
+                ImmReleaseContext(hwnd, imc);
+            }
+            positionCompositionWindow(hwnd, state);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        break; // 仍交给 DefWindowProc，让提交的文字转成 WM_CHAR
+    }
+    case WM_IME_ENDCOMPOSITION:
+        if (state != nullptr) {
+            state->composing = false;
+            state->composition.clear();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        break;
+    case WM_CHAR: {
+        if (state == nullptr || !state->editingText
+            || state->editingIndex >= state->annotations.size()) {
+            return 0;
+        }
+        const wchar_t ch = static_cast<wchar_t>(wParam);
+        if (ch < 32 || ch == 127)
+            return 0;
+        if (state->composing && ch == L' ')
+            return 0; // 组字时空格用于选字，不当作正文
+        state->annotations[state->editingIndex].text.push_back(ch);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
     case WM_KEYDOWN: {
         if (state == nullptr)
             break;
+        if (state->editingText) {
+            if (state->composing) {
+                // 组字期间把按键交给输入法（选字、方向键、退格等）。
+                break;
+            }
+            const bool ctrlEditing = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (ctrlEditing && wParam == 'V') {
+                pasteIntoTextEdit(state);
+                return 0;
+            }
+            switch (wParam) {
+            case VK_BACK:
+                if (state->editingIndex < state->annotations.size()) {
+                    std::wstring &text =
+                        state->annotations[state->editingIndex].text;
+                    if (!text.empty())
+                        text.pop_back();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            case VK_RETURN:
+                finishTextEdit(state, true);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            case VK_ESCAPE:
+                finishTextEdit(state, false);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            default:
+                return 0;
+            }
+        }
         const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         if (ctrl) {
             if (wParam == 'Z') {
@@ -2013,13 +2049,22 @@ LRESULT CALLBACK editorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         break;
     }
     case WM_TIMER:
-        if (state != nullptr && !state->status.empty()) {
-            const DWORD now = GetTickCount();
-            if (static_cast<long>(state->statusUntil - now) <= 0) {
-                state->status.clear();
-                InvalidateRect(hwnd, nullptr, FALSE);
+        if (state != nullptr) {
+            bool repaint = state->editingText;
+            if (!state->status.empty()) {
+                const DWORD now = GetTickCount();
+                if (static_cast<long>(state->statusUntil - now) <= 0) {
+                    state->status.clear();
+                    repaint = true;
+                }
             }
+            if (repaint)
+                InvalidateRect(hwnd, nullptr, FALSE);
         }
+        return 0;
+    case WM_KILLFOCUS:
+        if (state != nullptr)
+            finishTextEdit(state, true);
         return 0;
     case WM_CLOSE:
         DestroyWindow(hwnd);
