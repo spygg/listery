@@ -316,7 +316,7 @@ bool isOwnWindow(Display *display, Window window)
     unsigned long items = 0;
     unsigned long bytesAfter = 0;
     if (XGetWindowProperty(display, window, pidAtom, 0, 1, False, XA_CARDINAL,
-                           &type, &format, &data, &items, &bytesAfter) != Success)
+                           &type, &format, &items, &bytesAfter, &data) != Success)
         return false;
     bool own = false;
     if (data != nullptr && items >= 1) {
@@ -373,7 +373,6 @@ QRect platformWindowRectAtPoint(const QPoint &globalPos)
             Window ancestor = None;
             int absoluteX = 0;
             int absoluteY = 0;
-            unsigned int unused = 0;
             if (!XTranslateCoordinates(display, window, root, 0, 0,
                                        &absoluteX, &absoluteY, &ancestor))
                 continue;
