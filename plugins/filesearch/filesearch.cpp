@@ -1,11 +1,12 @@
 /*
  * Listery 文件搜索插件（路线 B：自建紧凑索引）
  *
- *  - 后台线程扫描用户目录、Public 和非系统固定磁盘；
+ *  - 后台线程扫描用户目录和外接卷（Windows 还包含非系统固定磁盘）；
  *  - 内存索引按文件名排序，检索走“全名 → 前缀 → 子串 → 路径”；
  *  - 目录和文件都是命中，结果先列文件夹再列文件夹里的内容（Everything 风格）；
  *  - 支持 ext: 扩展名、path: 目录、full: 完整路径、re: 正则等过滤条件；
- *  - 索引二进制快照保存在 %LOCALAPPDATA%\Listery\FileSearch\index.bin；
+ *  - 索引二进制快照保存在数据目录的 Listery/FileSearch/index.bin
+ *    （Windows: %LOCALAPPDATA%；Unix: $XDG_DATA_HOME 或 $HOME/.local/share）；
  *  - 结果区按 Everything 风格分列（名称/路径/大小/修改日期…），列由 columns= 选择；
  *  - 配置文件 filesearch.ini 与快照同目录，可用 !config 打开；
  *  - 面板里输入 !status / !reindex / !config / !sort / !columns / !scope 查看状态、重建索引或改设置。
@@ -15,18 +16,9 @@
 
 #include "file_index.h"
 #include "file_scanner.h"
+#include "platform.h"
 
 #include "listery_plugin_api.h"
-
-#ifndef WIN32_LEAN_AND_MEAN
-#  define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#  define NOMINMAX
-#endif
-#include <windows.h>
-#include <shellapi.h>
-#include <shlobj.h>
 
 #include <algorithm>
 #include <atomic>
@@ -54,6 +46,8 @@ using filesearch::FileEntry;
 using filesearch::Index;
 using filesearch::ParsedQuery;
 using filesearch::ScanConfig;
+
+namespace platform = filesearch::platform;
 
 constexpr int kDefaultMaxResults = 12;
 constexpr int kDefaultRescanMinutes = 60;
@@ -271,7 +265,7 @@ std::atomic<int> g_sortMode{kDefaultSortMode};
 std::atomic<int> g_sortDesc{-1};
 std::atomic<uint64_t> g_lastQueryAt{0};
 
-/** 索引范围：documents = 用户目录/非系统盘（默认）；all = 所有固定磁盘 + 隐藏与系统文件。 */
+/** 索引范围：documents = 用户目录 + 软件/挂载点（默认）；all = 整个文件系统 + 隐藏文件。 */
 enum class IndexScope
 {
     Documents,
@@ -342,38 +336,17 @@ std::wstring trimWide(const std::wstring &text)
 
 std::wstring lowerWide(const std::wstring &text)
 {
-    std::wstring out = text;
-    for (wchar_t &ch : out) {
-        if (ch >= L'A' && ch <= L'Z')
-            ch = static_cast<wchar_t>(ch + 32);
-    }
-    return out;
+    return platform::lowerWide(text);
 }
 
 std::wstring getEnv(const wchar_t *name)
 {
-    const DWORD needed = GetEnvironmentVariableW(name, nullptr, 0);
-    if (needed == 0)
-        return std::wstring();
-    std::vector<wchar_t> buffer(needed, L'\0');
-    const DWORD written = GetEnvironmentVariableW(name, buffer.data(), needed);
-    if (written == 0)
-        return std::wstring();
-    return std::wstring(buffer.data(), written);
+    return platform::getEnv(name);
 }
 
 std::wstring expandEnv(const std::wstring &text)
 {
-    if (text.empty())
-        return text;
-    const DWORD needed = ExpandEnvironmentStringsW(text.c_str(), nullptr, 0);
-    if (needed == 0)
-        return text;
-    std::vector<wchar_t> buffer(needed, L'\0');
-    const DWORD written = ExpandEnvironmentStringsW(text.c_str(), buffer.data(), needed);
-    if (written == 0 || written > needed)
-        return text;
-    return std::wstring(buffer.data(), written - 1);
+    return platform::expandEnv(text);
 }
 
 std::wstring normalizePath(const std::wstring &raw)
@@ -381,14 +354,16 @@ std::wstring normalizePath(const std::wstring &raw)
     std::wstring path = trimWide(expandEnv(raw));
     if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"')
         path = path.substr(1, path.size() - 2);
-    for (wchar_t &ch : path) {
-        if (ch == L'/')
-            ch = L'\\';
-    }
-    while (path.size() > 3 && path.back() == L'\\')
+    path = platform::normalizeSeparators(path);
+#ifdef _WIN32
+    while (path.size() > 3 && platform::isPathSeparator(path.back()))
         path.pop_back();
     if (path.size() == 2 && path[1] == L':')
         path.push_back(L'\\');
+#else
+    while (path.size() > 1 && platform::isPathSeparator(path.back()))
+        path.pop_back();
+#endif
     return path;
 }
 
@@ -526,7 +501,7 @@ std::string formatLocalTime(uint32_t unixSeconds)
         return std::string();
     std::time_t stamp = static_cast<std::time_t>(unixSeconds);
     std::tm time{};
-#if defined(_MSC_VER)
+#if defined(_WIN32)
     if (localtime_s(&time, &stamp) != 0)
         return std::string();
 #else
@@ -545,74 +520,40 @@ std::string formatLocalTime(uint32_t unixSeconds)
 
 std::wstring dataDirectory()
 {
-    std::wstring base = getEnv(L"LOCALAPPDATA");
+    std::wstring base;
+#ifdef _WIN32
+    base = getEnv(L"LOCALAPPDATA");
     if (base.empty()) {
         const std::wstring profile = getEnv(L"USERPROFILE");
         if (!profile.empty())
             base = profile + L"\\AppData\\Local";
     }
+#else
+    base = getEnv(L"XDG_DATA_HOME");
+    if (base.empty()) {
+        const std::wstring home = getEnv(L"HOME");
+        if (!home.empty())
+            base = platform::joinPath(home, L".local/share");
+    }
+#endif
     if (base.empty())
         base = L".";
-    return base + L"\\Listery\\FileSearch";
+    return platform::joinPath(platform::joinPath(base, L"Listery"), L"FileSearch");
 }
 
 bool readFileBytes(const std::wstring &path, std::string &out)
 {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return false;
-
-    LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0
-        || size.QuadPart > 4 * 1024 * 1024) {
-        CloseHandle(file);
-        return false;
-    }
-
-    out.resize(static_cast<size_t>(size.QuadPart));
-    size_t offset = 0;
-    while (offset < out.size()) {
-        DWORD read = 0;
-        const DWORD request = static_cast<DWORD>((std::min)(out.size() - offset, size_t(1 << 20)));
-        if (!ReadFile(file, &out[0] + offset, request, &read, nullptr) || read == 0) {
-            CloseHandle(file);
-            out.clear();
-            return false;
-        }
-        offset += read;
-    }
-    CloseHandle(file);
-    return true;
+    return platform::readTextFile(path, out, 4u * 1024u * 1024u, nullptr);
 }
 
 bool writeFileBytes(const std::wstring &path, const std::string &data)
 {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return false;
-    bool ok = true;
-    size_t offset = 0;
-    while (offset < data.size()) {
-        DWORD written = 0;
-        const DWORD request = static_cast<DWORD>((std::min)(data.size() - offset, size_t(1 << 20)));
-        if (!WriteFile(file, data.data() + offset, request, &written, nullptr) || written == 0) {
-            ok = false;
-            break;
-        }
-        offset += written;
-    }
-    CloseHandle(file);
-    if (!ok)
-        DeleteFileW(path.c_str());
-    return ok;
+    return platform::writeTextFile(path, data, nullptr);
 }
 
 void writeDefaultConfigIfMissing()
 {
-    const DWORD attrs = GetFileAttributesW(g_configPath.c_str());
-    if (attrs != INVALID_FILE_ATTRIBUTES)
+    if (platform::fileExists(g_configPath))
         return;
 
     std::string text;
@@ -620,15 +561,24 @@ void writeDefaultConfigIfMissing()
     text += "; Listery 文件搜索插件配置\r\n";
     text += "; 修改后回到搜索框输入 !reindex 重新扫描（或用托盘菜单重启 Listery）。\r\n";
     text += ";\r\n";
+#ifdef _WIN32
     text += "; roots：要索引的根目录，用英文分号分隔；留空 = 用户目录 + Public + 所有非系统固定磁盘\r\n";
     text += ";   当前用户的 AppData\\Local 与 AppData\\Roaming 在 documents 范围也会单独索引（隐藏目录，装了大量用户级应用）\r\n";
     text += ";   例如：roots=C:\\Users;D:\\Projects;E:\\\r\n";
-    text += "; exclude_names：额外排除的目录名（只写目录名，不区分大小写）\r\n";
     text += "; exclude_prefixes：额外排除的完整路径前缀，例如 D:\\临时\r\n";
-    text += "; include_hidden：是否索引隐藏/系统文件，0 或 1（index_scope=all 时自动为 1）\r\n";
     text += "; index_scope：documents = 用户目录 + Public + 非系统固定磁盘（默认）；\r\n";
     text += ";   all = 所有固定磁盘（含系统盘 C:\\）+ 隐藏/系统文件 + 不排除 Windows/Program Files/AppData\r\n";
-    text += ";   注意 all 会扫到几十万系统文件，首次建库明显变慢，改完必须 !reindex\r\n";
+#else
+    text += "; roots：要索引的根目录，用英文分号分隔；留空 = $HOME + /usr + /opt + /media、/mnt、/Volumes 下的挂载点\r\n";
+    text += ";   Unix 上隐藏文件（名字以 . 开头）默认跳过，$HOME/.local/share 会作为补充根单独索引\r\n";
+    text += ";   例如：roots=/home/me;/srv/data;/Volumes/Backup\r\n";
+    text += "; exclude_prefixes：额外排除的完整路径前缀，例如 /srv/temp\r\n";
+    text += "; index_scope：documents = 用户目录 + /usr + /opt + 外接卷（默认）；\r\n";
+    text += ";   all = 从 / 开始扫描 + 包含点文件（跳过 /proc /sys /dev /run）\r\n";
+#endif
+    text += "; exclude_names：额外排除的目录名（只写目录名，不区分大小写）\r\n";
+    text += "; include_hidden：是否索引隐藏/系统文件，0 或 1（index_scope=all 时自动为 1）\r\n";
+    text += ";   注意 index_scope=all 会扫到大量系统文件，首次建库明显变慢，改完必须 !reindex\r\n";
     text += "; match_path：文件名没命中时是否继续匹配目录路径，0 或 1\r\n";
     text += "; rescan_minutes：每隔多少分钟后台重建索引，0 = 只使用现有快照\r\n";
     text += "; idle_unload_minutes：闲置多少分钟后释放内存索引，下次搜索时自动从快照加载；默认 10，0 = 常驻内存\r\n";
@@ -658,38 +608,30 @@ void writeDefaultConfigIfMissing()
         hostLog(LISTERY_LOG_WARNING, "无法写入默认配置文件");
 }
 
-/** 所有本地固定磁盘；includeSystemDrive=false 时跳过系统盘（默认文档范围）。 */
+/**
+ * Windows：所有本地固定磁盘；includeSystemDrive=false 时跳过系统盘。
+ * Unix：/Volumes、/media、/mnt、/run/media 下的挂载点（includeSystemDrive 无意义）。
+ */
 std::vector<std::wstring> fixedDriveRoots(bool includeSystemDrive)
 {
-    std::vector<std::wstring> roots;
-    std::vector<std::wstring> keys;
-
-    wchar_t windowsDir[MAX_PATH] = {};
-    wchar_t systemDrive = L'C';
-    if (GetWindowsDirectoryW(windowsDir, MAX_PATH) > 0)
-        systemDrive = static_cast<wchar_t>(std::towupper(windowsDir[0]));
-
-    const DWORD drives = GetLogicalDrives();
-    for (int i = 0; i < 26; ++i) {
-        if ((drives & (1u << i)) == 0)
-            continue;
-        const wchar_t letter = static_cast<wchar_t>(L'A' + i);
-        if (!includeSystemDrive && letter == systemDrive)
-            continue;
-        wchar_t root[4] = {letter, L':', L'\\', L'\0'};
-        if (GetDriveTypeW(root) != DRIVE_FIXED)
-            continue;
-        addUniquePath(roots, keys, root);
-    }
-    return roots;
+    return platform::fixedDriveRoots(includeSystemDrive);
 }
 
 std::vector<std::wstring> defaultRoots()
 {
     std::vector<std::wstring> roots;
     std::vector<std::wstring> keys;
+#ifdef _WIN32
     addUniquePath(roots, keys, getEnv(L"USERPROFILE"));
     addUniquePath(roots, keys, getEnv(L"PUBLIC"));
+#else
+    addUniquePath(roots, keys, getEnv(L"HOME"));
+    // 保守起见不直接扫 /：系统卷上的软件、库和服务数据主要在这两处。
+    for (const wchar_t *candidate : {L"/usr", L"/opt"}) {
+        if (platform::isDirectory(candidate))
+            addUniquePath(roots, keys, candidate);
+    }
+#endif
     for (const std::wstring &root : fixedDriveRoots(false))
         addUniquePath(roots, keys, root);
     return roots;
@@ -707,16 +649,32 @@ std::vector<std::wstring> userAppDataRoots()
 {
     std::vector<std::wstring> roots;
     std::vector<std::wstring> keys;
+#ifdef _WIN32
     addUniquePath(roots, keys, getEnv(L"LOCALAPPDATA"));
     addUniquePath(roots, keys, getEnv(L"APPDATA"));
+#else
+    std::wstring dataHome = getEnv(L"XDG_DATA_HOME");
+    if (dataHome.empty()) {
+        const std::wstring home = getEnv(L"HOME");
+        if (!home.empty())
+            dataHome = platform::joinPath(home, L".local/share");
+    }
+    addUniquePath(roots, keys, dataHome);
+#endif
     return roots;
 }
 
 /** 全盘范围下仍然排除的目录：系统保留区，遍历只会得到访问拒绝和垃圾数据。 */
 std::vector<std::wstring> safetyExcludeNames()
 {
+#ifdef _WIN32
     static const wchar_t *kNames[] = {L"$recycle.bin", L"system volume information",
-                                     L"$windows.~bt", L"$windows.~ws"};
+                                      L"$windows.~bt", L"$windows.~ws"};
+#else
+    static const wchar_t *kNames[] = {L"$recycle.bin", L"system volume information",
+                                      L"proc", L"sys", L"dev", L"run", L".git",
+                                      L"lost+found"};
+#endif
     std::vector<std::wstring> out;
     for (const wchar_t *name : kNames)
         out.push_back(lowerWide(name));
@@ -728,14 +686,36 @@ const char *scopeName(IndexScope scope)
     return scope == IndexScope::All ? "all" : "documents";
 }
 
+#ifdef _WIN32
+const char *kDocumentsScopeLabel = "documents（用户目录 + 非系统盘）";
+const char *kAllScopeLabel = "all（全部固定磁盘）";
+const char *kScopeHelp = "documents = 用户目录/非系统盘且跳过隐藏文件；all = 全部固定磁盘含隐藏/系统文件";
+const char *kScopeHelpShort = "!scope all 索引全部固定磁盘含隐藏/系统文件；!scope documents 回到默认";
+const char *kFullPathExample = "例如 C:\\Users\\me\\report.docx；支持通配符，如 D:\\*测试*；/ 与 \\ 等价";
+#else
+const char *kDocumentsScopeLabel = "documents（用户目录 + /usr + /opt + 挂载点）";
+const char *kAllScopeLabel = "all（从 / 开始）";
+const char *kScopeHelp = "documents = 用户目录 + /usr + /opt + 挂载点且跳过隐藏文件；all = 从 / 开始含隐藏文件（跳过 /proc /sys /dev /run）";
+const char *kScopeHelpShort = "!scope all 从 / 开始索引并包含隐藏文件；!scope documents 回到默认";
+const char *kFullPathExample = "例如 /home/me/report.docx；支持通配符，如 /srv/*测试*；/ 与 \\ 等价";
+#endif
+
 std::vector<std::wstring> defaultExcludeNames()
 {
+#ifdef _WIN32
     static const wchar_t *kNames[] = {
         L"$recycle.bin", L"system volume information", L"windows", L"program files",
         L"program files (x86)", L"programdata", L"appdata", L"node_modules", L".git",
         L".svn", L".hg", L"__pycache__", L".venv", L"venv", L".cache", L"cache",
         L"temp", L"tmp", L"$windows.~bt", L"$windows.~ws", L"recovery", L"windows.old",
         L".vs", L".idea", L"perflogs"};
+#else
+    // Unix 上以名字排除：/proc、/sys、/dev、/run 不产生用户文件；缓存与版本库目录巨大。
+    static const wchar_t *kNames[] = {
+        L"$recycle.bin", L"system volume information", L"proc", L"sys", L"dev", L"run",
+        L"node_modules", L".git", L".svn", L".hg", L"__pycache__", L".venv", L"venv",
+        L".cache", L"cache", L"temp", L"tmp", L".vs", L".idea", L".Trash", L"lost+found"};
+#endif
     std::vector<std::wstring> out;
     for (const wchar_t *name : kNames)
         out.push_back(lowerWide(name));
@@ -745,12 +725,18 @@ std::vector<std::wstring> defaultExcludeNames()
 std::vector<std::wstring> defaultExcludePrefixes()
 {
     std::vector<std::wstring> prefixes;
+#ifdef _WIN32
     const wchar_t *vars[] = {L"WINDIR", L"PROGRAMFILES", L"PROGRAMFILES(X86)", L"PROGRAMDATA"};
     for (const wchar_t *name : vars) {
         const std::wstring value = normalizePath(getEnv(name));
         if (!value.empty())
             prefixes.push_back(lowerWide(value));
     }
+#else
+    // 全盘范围下这些伪文件系统只能得到无意义条目，且可能有无限深的链接。
+    for (const wchar_t *path : {L"/proc", L"/sys", L"/dev", L"/run"})
+        prefixes.push_back(path);
+#endif
     if (!g_dataDir.empty())
         prefixes.push_back(lowerWide(normalizePath(g_dataDir)));
     return prefixes;
@@ -1031,10 +1017,20 @@ bool loadConfig()
     // AppData 等排除项，并默认把隐藏/系统文件一起收进来。用户显式写的 roots 与
     // include_hidden 仍然优先，方便精确控制。
     if (config.scope == IndexScope::All) {
-        if (!rootsExplicit)
+        if (!rootsExplicit) {
+#ifdef _WIN32
             config.scan.roots = fixedDriveRoots(true);
+#else
+            config.scan.roots = {L"/"};
+#endif
+        }
         config.scan.excludeNames = safetyExcludeNames();
         config.scan.excludePrefixes.clear();
+#ifndef _WIN32
+        // 即使全盘范围也不遍历内核伪文件系统。
+        for (const wchar_t *path : {L"/proc", L"/sys", L"/dev", L"/run"})
+            config.scan.excludePrefixes.push_back(path);
+#endif
         if (!g_dataDir.empty())
             config.scan.excludePrefixes.push_back(lowerWide(normalizePath(g_dataDir)));
         if (!includeHiddenExplicit)
@@ -1169,7 +1165,7 @@ void runScan()
 
 void scanLoop()
 {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    platform::lowerThreadPriority();
 
     bool loaded = false;
     uint64_t lastAttempt = 0;
@@ -1226,7 +1222,7 @@ void scanLoop()
         }
 
         for (int i = 0; i < 10 && !g_stop.load(); ++i)
-            Sleep(100);
+            platform::sleepMilliseconds(100);
     }
 }
 
@@ -1360,7 +1356,7 @@ std::string fullFilePath(const Index &index, const FileEntry &file, const std::s
     std::string path;
     filesearch::buildDirPath(index, file.dirId, path);
     if (!path.empty() && path.back() != '\\' && path.back() != '/')
-        path.push_back('\\');
+        path.push_back(platform::pathSeparatorChar());
     path += name;
     return path;
 }
@@ -1394,8 +1390,7 @@ void handleCommand(const QueryRequest &request)
         const std::string status = statusText();
         const AppConfig config = configSnapshot();
         std::string subtitle = "范围：";
-        subtitle += config.scope == IndexScope::All ? "all（全部固定磁盘）"
-                                                    : "documents（用户目录 + 非系统盘）";
+        subtitle += config.scope == IndexScope::All ? kAllScopeLabel : kDocumentsScopeLabel;
         subtitle += " · 隐藏/系统文件：";
         subtitle += config.scan.includeHidden ? "是" : "否";
         subtitle += " · 列：";
@@ -1415,10 +1410,7 @@ void handleCommand(const QueryRequest &request)
         return;
     }
     if (command == "!config") {
-        std::wstring params = L"\"";
-        params += g_configPath;
-        params += L"\"";
-        ShellExecuteW(nullptr, L"open", L"notepad.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+        platform::openTextEditor(g_configPath);
         addRow(request.id, "已打开配置文件",
                filesearch::wideToUtf8(g_configPath) + "（改完输入 !reindex 生效）",
                "搜", "copy:" + filesearch::wideToUtf8(g_configPath));
@@ -1433,7 +1425,7 @@ void handleCommand(const QueryRequest &request)
         addRow(request.id, "按目录筛选：path:项目", "例如 path:Downloads 报告；/ 与 \\ 等价", "搜",
                "copy:path:");
         addRow(request.id, "按完整路径搜索：直接粘贴路径",
-               "例如 C:\\Users\\me\\report.docx；支持通配符，如 D:\\*测试*；/ 与 \\ 等价", "搜",
+               kFullPathExample, "搜",
                "copy:full:");
         addRow(request.id, "正则筛选：re:^IMG_.*\\.jpg$",
                "不区分大小写的文件名正则，可和其他条件组合；\\d、\\w 等转义保持原样", "搜",
@@ -1445,7 +1437,7 @@ void handleCommand(const QueryRequest &request)
                "!columns name,path,size,mtime；可选 dir/ctime/ext，off 回到经典两行视图", "搜",
                "copy:!columns");
         addRow(request.id, "!scope 切换索引范围",
-               "!scope all 索引全部固定磁盘含隐藏/系统文件；!scope documents 回到默认", "搜",
+               kScopeHelpShort, "搜",
                "copy:!scope");
         addRow(request.id, "!status 查看索引状态", "显示文件数、索引范围与当前列", "搜",
                "copy:!status");
@@ -1493,7 +1485,7 @@ void handleCommand(const QueryRequest &request)
         const AppConfig current = configSnapshot();
         if (arg.empty()) {
             addRow(request.id, std::string("当前索引范围：") + scopeName(current.scope),
-                   "documents = 用户目录/非系统盘且跳过隐藏文件；all = 全部固定磁盘含隐藏/系统文件",
+                   kScopeHelp,
                    "搜", "copy:!scope");
             finishQuery(request.id, nullptr);
             return;
@@ -1823,7 +1815,7 @@ void processQuery(const QueryRequest &request)
 
 void searchLoop()
 {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    platform::lowerThreadPriority();
     for (;;) {
         QueryRequest request;
         {
@@ -1851,15 +1843,7 @@ void searchLoop()
 
 bool isSelfTestProcess()
 {
-    const wchar_t *commandLine = GetCommandLineW();
-    if (commandLine == nullptr)
-        return false;
-    static const wchar_t *kSwitches[] = {L"--selftest", L"--render-preview", L"--test-hotkey"};
-    for (const wchar_t *item : kSwitches) {
-        if (wcsstr(commandLine, item) != nullptr)
-            return true;
-    }
-    return false;
+    return platform::isSelfTestProcess();
 }
 
 // ---------------------------------------------------------------------------
@@ -1876,10 +1860,10 @@ int LISTERY_PLUGIN_CALL pluginInit(const ListeryHostV1 *host)
     g_host = host;
 
     g_dataDir = dataDirectory();
-    g_indexPath = g_dataDir + L"\\index.bin";
-    g_configPath = g_dataDir + L"\\filesearch.ini";
+    g_indexPath = platform::joinPath(g_dataDir, L"index.bin");
+    g_configPath = platform::joinPath(g_dataDir, L"filesearch.ini");
 
-    SHCreateDirectoryExW(nullptr, g_dataDir.c_str(), nullptr);
+    platform::createDirectories(g_dataDir);
     writeDefaultConfigIfMissing();
     loadConfig();
 
@@ -1986,18 +1970,13 @@ int LISTERY_PLUGIN_CALL pluginConfigure(void *nativeParentWindow)
     if (g_configPath.empty()) {
         // 插件被禁用时没有 init：打开设置仍要能找到（并在需要时生成）配置文件
         g_dataDir = dataDirectory();
-        g_indexPath = g_dataDir + L"\\index.bin";
-        g_configPath = g_dataDir + L"\\filesearch.ini";
-        SHCreateDirectoryExW(nullptr, g_dataDir.c_str(), nullptr);
+        g_indexPath = platform::joinPath(g_dataDir, L"index.bin");
+        g_configPath = platform::joinPath(g_dataDir, L"filesearch.ini");
+        platform::createDirectories(g_dataDir);
         writeDefaultConfigIfMissing();
         loadConfig();
     }
-    std::wstring params = L"\"";
-    params += g_configPath;
-    params += L"\"";
-    const HINSTANCE result =
-        ShellExecuteW(nullptr, L"open", L"notepad.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
-    return reinterpret_cast<INT_PTR>(result) > 32 ? 0 : 1;
+    return platform::openTextEditor(g_configPath) ? 0 : 1;
 }
 
 const ListeryPluginV1 kPlugin = {

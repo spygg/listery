@@ -2,6 +2,7 @@
 
 Listery 的插件是**普通动态库**，接口是**纯 C 的 ABI**：不传 C++ 对象、不依赖 Qt、不需要 OpenSSL。
 因此同一份插件二进制可以在 Qt 5.7（Windows XP 版）、Qt 5.15、Qt 6 的 Listery 上加载。
+> 例外：内置的截图插件用 Qt Widgets 实现跨平台 UI（`activate()` 直接激活），与宿主使用同一套 Qt 构建；第三方插件仍推荐保持零依赖。
 
 - 接口头：[`sdk/listery_plugin_api.h`](../sdk/listery_plugin_api.h)
 - 参考实现：[`plugins/translator/`](../plugins/translator/)（英汉翻译，约 400 行，零依赖）
@@ -249,5 +250,5 @@ target_include_directories(my_plugin PRIVATE <sdk 目录>)
 
 - 插件形态有**查询型**（`beginQuery`）和**直接激活型**（API 3 的 `activate`，如截图插件）两种；暂不支持常驻面板、后台任务或自定义结果样式；
 - 插件进程内常驻，不支持热更新（换文件后需重启 Listery）；
-- `configure` 收到的是原生窗口句柄，插件需要自己画界面（不要依赖 Qt）；
+- `configure` 收到的是原生窗口句柄，插件需要自己画界面；第三方插件建议不要依赖 Qt（内置截图插件是与宿主同工具链构建的例外）；
 - Linux 下 Wayland 会话拿不到全局按键，热键不可用（托盘菜单仍可进入插件）。

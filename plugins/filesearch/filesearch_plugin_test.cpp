@@ -7,6 +7,8 @@
  * 用法：filesearch_plugin_test [filesearch.dll] [额外扫描根目录]
  */
 
+#ifdef _WIN32
+
 #include "listery_plugin_api.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -843,3 +845,17 @@ int main()
     std::printf(failures == 0 ? "全部通过\n" : "失败 %d 项\n", failures);
     return failures == 0 ? 0 : 1;
 }
+
+#else // !_WIN32
+
+#include <cstdio>
+
+// 端到端测试依赖 LoadLibrary / 显式设置 Windows 隐藏属性与 FILETIME，
+// 在 Unix 上保留 target 可编译但不执行任何 Windows 专有逻辑。
+int main()
+{
+    std::printf("filesearch_plugin_test 仅在 Windows 上可用\n");
+    return 0;
+}
+
+#endif // _WIN32

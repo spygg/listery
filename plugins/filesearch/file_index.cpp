@@ -1,12 +1,5 @@
 #include "file_index.h"
-
-#ifndef WIN32_LEAN_AND_MEAN
-#  define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#  define NOMINMAX
-#endif
-#include <windows.h>
+#include "platform.h"
 
 #include <algorithm>
 #include <chrono>
@@ -720,7 +713,7 @@ bool buildDirPathInto(const Index &index, uint32_t dirId, std::string &out,
         const DirEntry &dir = index.dirs[stack[i - 1]];
         const char *name = index.dirNames.data() + dir.nameOff;
         if (!out.empty() && out.back() != '\\' && out.back() != '/')
-            out.push_back('\\');
+            out.push_back(platform::pathSeparatorChar());
         out.append(name, dir.nameLen);
     }
     return true;
@@ -770,7 +763,7 @@ bool matchesFilters(const Index &index, const FileEntry &file, const char *name,
             fullPathBuffer.assign(dir, dirLen);
             if (!fullPathBuffer.empty() && fullPathBuffer.back() != '\\'
                 && fullPathBuffer.back() != '/')
-                fullPathBuffer.push_back('\\');
+                fullPathBuffer.push_back(platform::pathSeparatorChar());
             fullPathBuffer.append(name, nameLen);
             for (const std::string &token : query.fullPath) {
                 if (!pathTokenMatches(fullPathBuffer.data(), fullPathBuffer.size(), token))
@@ -796,61 +789,16 @@ bool matchesFilters(const Index &index, const FileEntry &file, const char *name,
     return true;
 }
 
-std::wstring errnoText(DWORD code)
-{
-    wchar_t *buffer = nullptr;
-    const DWORD len = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM
-                                         | FORMAT_MESSAGE_IGNORE_INSERTS,
-                                     nullptr, code, 0, reinterpret_cast<wchar_t *>(&buffer), 0,
-                                     nullptr);
-    std::wstring text;
-    if (len > 0 && buffer != nullptr)
-        text.assign(buffer, len);
-    if (buffer != nullptr)
-        LocalFree(buffer);
-    while (!text.empty() && (text.back() == L'\r' || text.back() == L'\n'))
-        text.pop_back();
-    return text;
-}
-
 void setError(std::wstring *error, const std::wstring &message)
 {
     if (error)
         *error = message;
 }
 
-bool readExact(HANDLE file, void *data, size_t bytes)
+void setErrorUtf8(std::wstring *error, const std::string &message)
 {
-    if (bytes == 0)
-        return true;
-    auto *cursor = static_cast<unsigned char *>(data);
-    size_t remaining = bytes;
-    while (remaining > 0) {
-        const DWORD request = static_cast<DWORD>((std::min)(remaining, size_t(0x40000000)));
-        DWORD read = 0;
-        if (!ReadFile(file, cursor, request, &read, nullptr) || read == 0)
-            return false;
-        cursor += read;
-        remaining -= read;
-    }
-    return true;
-}
-
-bool writeExact(HANDLE file, const void *data, size_t bytes)
-{
-    if (bytes == 0)
-        return true;
-    const auto *cursor = static_cast<const unsigned char *>(data);
-    size_t remaining = bytes;
-    while (remaining > 0) {
-        const DWORD request = static_cast<DWORD>((std::min)(remaining, size_t(0x40000000)));
-        DWORD written = 0;
-        if (!WriteFile(file, cursor, request, &written, nullptr) || written == 0)
-            return false;
-        cursor += written;
-        remaining -= written;
-    }
-    return true;
+    if (error)
+        *error = utf8ToWide(message);
 }
 
 bool validIndex(const Index &index)
@@ -916,32 +864,12 @@ Signature256 textSignature256(const char *text, size_t len)
 
 std::string wideToUtf8(const std::wstring &text)
 {
-    if (text.empty())
-        return std::string();
-    const int needed = WideCharToMultiByte(CP_UTF8, 0, text.data(),
-                                           static_cast<int>(text.size()), nullptr, 0, nullptr,
-                                           nullptr);
-    if (needed <= 0)
-        return std::string();
-    std::string out;
-    out.resize(static_cast<size_t>(needed));
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &out[0], needed,
-                        nullptr, nullptr);
-    return out;
+    return platform::wideToUtf8(text);
 }
 
 std::wstring utf8ToWide(const std::string &text)
 {
-    if (text.empty())
-        return std::wstring();
-    const int needed = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
-                                           nullptr, 0);
-    if (needed <= 0)
-        return std::wstring();
-    std::wstring out;
-    out.resize(static_cast<size_t>(needed));
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &out[0], needed);
-    return out;
+    return platform::utf8ToWide(text);
 }
 
 std::string formatSize(uint64_t bytes)
@@ -1056,27 +984,32 @@ void finalizeIndex(Index &index,
 bool loadIndex(const std::wstring &path, Index &out, std::wstring *error)
 {
     out = Index();
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
-                              nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        const DWORD code = GetLastError();
-        if (code != ERROR_FILE_NOT_FOUND && code != ERROR_PATH_NOT_FOUND)
-            setError(error, L"打开索引失败：" + errnoText(code));
+    if (!platform::fileExists(path))
+        return false; // 首次运行没有快照，静默重建
+
+    platform::BinaryFile file;
+    std::string ioError;
+    if (!file.openForRead(path, &ioError)) {
+        setErrorUtf8(error, "打开索引失败：" + ioError);
+        return false;
+    }
+    if (file.size() < sizeof(SnapshotHeader)) {
+        setError(error, L"索引文件格式不匹配");
         return false;
     }
 
     SnapshotHeader header{};
-    bool ok = readExact(file, &header, sizeof(header));
-    if (!ok || std::memcmp(header.magic, "LSFS", 4) != 0 || header.version != kSnapshotVersion) {
-        CloseHandle(file);
+    if (!file.read(&header, sizeof(header), &ioError)) {
+        setErrorUtf8(error, "读取索引文件失败：" + ioError);
+        return false;
+    }
+    if (std::memcmp(header.magic, "LSFS", 4) != 0 || header.version != kSnapshotVersion) {
         setError(error, L"索引文件格式不匹配");
         return false;
     }
     if (header.fileCount > kMaxFiles || header.dirCount > kMaxDirs
         || header.sigCount != header.fileCount || header.dirSigCount != header.dirCount
         || header.namesSize > kMaxBlob || header.dirNamesSize > kMaxBlob) {
-        CloseHandle(file);
         setError(error, L"索引文件尺寸异常");
         return false;
     }
@@ -1090,17 +1023,17 @@ bool loadIndex(const std::wstring &path, Index &out, std::wstring *error)
     out.sig.resize(header.sigCount);
     out.dirSigs.resize(header.dirSigCount);
 
-    ok = readExact(file, out.files.data(), out.files.size() * sizeof(FileEntry))
-        && readExact(file, out.dirs.data(), out.dirs.size() * sizeof(DirEntry))
-        && readExact(file, out.names.data(), out.names.size())
-        && readExact(file, out.dirNames.data(), out.dirNames.size())
-        && readExact(file, out.sig.data(), out.sig.size() * sizeof(uint64_t))
-        && readExact(file, out.dirSigs.data(), out.dirSigs.size() * sizeof(Signature256));
-    CloseHandle(file);
+    const bool ok = file.read(out.files.data(), out.files.size() * sizeof(FileEntry), &ioError)
+        && file.read(out.dirs.data(), out.dirs.size() * sizeof(DirEntry), &ioError)
+        && file.read(out.names.data(), out.names.size(), &ioError)
+        && file.read(out.dirNames.data(), out.dirNames.size(), &ioError)
+        && file.read(out.sig.data(), out.sig.size() * sizeof(uint64_t), &ioError)
+        && file.read(out.dirSigs.data(), out.dirSigs.size() * sizeof(Signature256), &ioError);
+    file.close();
 
     if (!ok) {
         out = Index();
-        setError(error, L"读取索引文件失败");
+        setErrorUtf8(error, "读取索引文件失败：" + ioError);
         return false;
     }
     if (!validIndex(out)) {
@@ -1120,10 +1053,10 @@ bool saveIndex(const std::wstring &path, const Index &index, std::wstring *error
     }
 
     const std::wstring temp = path + L".tmp";
-    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        setError(error, L"创建索引文件失败：" + errnoText(GetLastError()));
+    platform::BinaryFile file;
+    std::string ioError;
+    if (!file.openForWrite(temp, &ioError)) {
+        setErrorUtf8(error, "创建索引文件失败：" + ioError);
         return false;
     }
 
@@ -1139,24 +1072,23 @@ bool saveIndex(const std::wstring &path, const Index &index, std::wstring *error
     header.sigCount = static_cast<uint32_t>(index.sig.size());
     header.dirSigCount = static_cast<uint32_t>(index.dirSigs.size());
 
-    bool ok = writeExact(file, &header, sizeof(header))
-        && writeExact(file, index.files.data(), index.files.size() * sizeof(FileEntry))
-        && writeExact(file, index.dirs.data(), index.dirs.size() * sizeof(DirEntry))
-        && writeExact(file, index.names.data(), index.names.size())
-        && writeExact(file, index.dirNames.data(), index.dirNames.size())
-        && writeExact(file, index.sig.data(), index.sig.size() * sizeof(uint64_t))
-        && writeExact(file, index.dirSigs.data(), index.dirSigs.size() * sizeof(Signature256));
-    CloseHandle(file);
+    const bool ok = file.write(&header, sizeof(header), &ioError)
+        && file.write(index.files.data(), index.files.size() * sizeof(FileEntry), &ioError)
+        && file.write(index.dirs.data(), index.dirs.size() * sizeof(DirEntry), &ioError)
+        && file.write(index.names.data(), index.names.size(), &ioError)
+        && file.write(index.dirNames.data(), index.dirNames.size(), &ioError)
+        && file.write(index.sig.data(), index.sig.size() * sizeof(uint64_t), &ioError)
+        && file.write(index.dirSigs.data(), index.dirSigs.size() * sizeof(Signature256), &ioError);
+    file.close();
 
     if (!ok) {
-        DeleteFileW(temp.c_str());
-        setError(error, L"写入索引文件失败");
+        platform::deleteFile(temp);
+        setErrorUtf8(error, "写入索引文件失败：" + ioError);
         return false;
     }
-    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        const DWORD code = GetLastError();
-        DeleteFileW(temp.c_str());
-        setError(error, L"替换索引文件失败：" + errnoText(code));
+    if (!platform::replaceFile(temp, path, &ioError)) {
+        platform::deleteFile(temp);
+        setErrorUtf8(error, "替换索引文件失败：" + ioError);
         return false;
     }
     return true;

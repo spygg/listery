@@ -14,6 +14,25 @@
 #include <QUrl>
 
 namespace {
+/**
+ * GitHub 加速镜像。
+ *
+ * 国内直连 github.com 下载 Release 资产常被限速到几十 KB/s（12 MB 的安装包
+ * 要几分钟，必然撞上 120 秒下载超时）；api.github.com 也可能被阻断。
+ * 这里选用实测最快且同时支持 API 与资产下载的 gh-proxy.org：
+ *   - API：    https://gh-proxy.org/https://api.github.com/...
+ *   - 资产：   https://gh-proxy.org/https://github.com/...
+ */
+const char *kGitHubMirror = "https://gh-proxy.org/";
+
+bool isGitHubUrl(const QString &url)
+{
+    return url.startsWith(QStringLiteral("https://github.com/"), Qt::CaseInsensitive)
+        || url.startsWith(QStringLiteral("https://api.github.com/"), Qt::CaseInsensitive)
+        || url.startsWith(QStringLiteral("https://raw.githubusercontent.com/"),
+                          Qt::CaseInsensitive);
+}
+
 /** 把 "1.2.0" 拆成数字段，便于逐段比较。 */
 QVector<int> parseVersionParts(const QString &version)
 {
@@ -66,15 +85,37 @@ int Updater::compareVersions(const QString &a, const QString &b)
     return 0;
 }
 
+QString Updater::mirroredUrl(const QString &url)
+{
+    if (!isGitHubUrl(url))
+        return url;
+    return QString::fromLatin1(kGitHubMirror) + url;
+}
+
 void Updater::checkForUpdates(const QString &apiUrl)
 {
+    m_checkQueue.clear();
     if (apiUrl.isEmpty() || !m_http)
         return;
 
+    // 镜像优先；镜像不可用时再直连兜底
+    const QString mirrored = mirroredUrl(apiUrl);
+    if (mirrored != apiUrl)
+        m_checkQueue.append(mirrored);
+    m_checkQueue.append(apiUrl);
+    startNextCheck();
+}
+
+void Updater::startNextCheck()
+{
+    if (!m_http || m_checkQueue.isEmpty())
+        return;
+
     // GitHub API 要求带 UA，否则 403；Cache-Control 避免代理返回陈旧结果
-    m_http->get(QUrl::fromUserInput(apiUrl),
-                QStringLiteral("Listery/%1 (update-check)").arg(currentVersion()),
-                QStringList() << QStringLiteral("Cache-Control: no-cache"), 10000);
+    m_checkRequestId =
+        m_http->get(QUrl::fromUserInput(m_checkQueue.takeFirst()),
+                    QStringLiteral("Listery/%1 (update-check)").arg(currentVersion()),
+                    QStringList() << QStringLiteral("Cache-Control: no-cache"), 10000);
 }
 
 void Updater::openUrl(const QString &url)
@@ -86,7 +127,14 @@ void Updater::openUrl(const QString &url)
 void Updater::onHttpFinished(quint64 requestId, int status, const QByteArray &body,
                              const QString &error)
 {
-    Q_UNUSED(requestId)
+    if (requestId != m_checkRequestId)
+        return; // 已有更新的检查请求，丢弃这次迟到的结果
+
+    // 网络 / HTTP 错误才换下一个地址；JSON 解析失败换地址也没用
+    if ((!error.isEmpty() || status != 200) && !m_checkQueue.isEmpty()) {
+        startNextCheck();
+        return;
+    }
 
     if (!error.isEmpty()) {
         emit checkFailed(error);
@@ -161,20 +209,43 @@ bool Updater::downloadInstaller(const QString &downloadUrl, const QString &targe
 {
     if (!m_http || downloadUrl.isEmpty() || targetPath.isEmpty())
         return false;
-    m_http->downloadToFile(QUrl::fromUserInput(downloadUrl),
-                           QStringLiteral("Listery/%1 (update-download)").arg(currentVersion()),
-                           targetPath, 120000);
+
+    m_downloadTarget = targetPath;
+    m_downloadQueue.clear();
+    // 安装包走镜像通常比直连快一个数量级；镜像失败再回退直连
+    const QString mirrored = mirroredUrl(downloadUrl);
+    if (mirrored != downloadUrl)
+        m_downloadQueue.append(mirrored);
+    m_downloadQueue.append(downloadUrl);
+    startNextDownload();
     return true;
+}
+
+void Updater::startNextDownload()
+{
+    if (!m_http || m_downloadQueue.isEmpty())
+        return;
+    m_downloadRequestId =
+        m_http->downloadToFile(QUrl::fromUserInput(m_downloadQueue.takeFirst()),
+                               QStringLiteral("Listery/%1 (update-download)").arg(currentVersion()),
+                               m_downloadTarget, 120000);
 }
 
 void Updater::onDownloadProgress(quint64 requestId, qint64 received, qint64 total)
 {
-    Q_UNUSED(requestId)
+    if (requestId != m_downloadRequestId)
+        return;
     emit downloadProgress(received, total);
 }
 
 void Updater::onDownloadFinished(quint64 requestId, const QString &filePath, const QString &error)
 {
-    Q_UNUSED(requestId)
+    if (requestId != m_downloadRequestId)
+        return; // 已有更新的下载请求，丢弃这次迟到的结果
+
+    if (!error.isEmpty() && !m_downloadQueue.isEmpty()) {
+        startNextDownload();
+        return;
+    }
     emit downloadFinished(filePath, error);
 }

@@ -570,6 +570,23 @@ int SelfTest::run()
         check(Updater::windowsInstallerUrl(fake) == setup.browserDownloadUrl,
               QStringLiteral("从 assets 中识别 Windows 安装包直链"));
 
+        // GitHub 加速镜像：API / 资产直链都套镜像，其它域名保持原样
+        check(Updater::mirroredUrl(QStringLiteral(
+                  "https://api.github.com/repos/spygg/listery/releases/latest"))
+                  == QStringLiteral("https://gh-proxy.org/"
+                                    "https://api.github.com/repos/spygg/listery/releases/latest"),
+              QStringLiteral("Releases API 套用 GitHub 加速镜像"));
+        check(Updater::mirroredUrl(QStringLiteral(
+                  "https://github.com/spygg/listery/releases/download/v1.9.2/"
+                  "listery-windows-setup.exe"))
+                  == QStringLiteral("https://gh-proxy.org/"
+                                    "https://github.com/spygg/listery/releases/download/v1.9.2/"
+                                    "listery-windows-setup.exe"),
+              QStringLiteral("Release 资产直链套用 GitHub 加速镜像"));
+        check(Updater::mirroredUrl(QStringLiteral("https://example.test/file.zip"))
+                  == QStringLiteral("https://example.test/file.zip"),
+              QStringLiteral("非 GitHub 地址不做镜像替换"));
+
         // 回归：QDir::match 会把空格当多个模式，"code cache" 曾误伤 D:\code，
         // 导致整个盘的可执行文件被 removeStale 清空
         check(!Scanner::matchesSkipPattern(QStringLiteral("code"), QStringLiteral("code cache")),
@@ -990,9 +1007,7 @@ int SelfTest::run()
         check(host.pluginForHotkey(QStringLiteral("Alt+E"))
                   == QStringLiteral("com.listery.translator"),
               QStringLiteral("按热键能反查到插件"));
-#ifdef Q_OS_WIN
         check(translatorConfig, QStringLiteral("翻译插件提供插件设置（自定义查词链接）"));
-#endif
         check(frenchFound, QStringLiteral("plugins 目录里发现法汉翻译插件"));
         check(frenchLoaded, QStringLiteral("法汉翻译插件初始化成功"));
         check(frenchHotkey.compare(QStringLiteral("Alt+F"), Qt::CaseInsensitive) == 0,
@@ -1000,10 +1015,7 @@ int SelfTest::run()
         check(host.pluginForHotkey(QStringLiteral("Alt+F"))
                   == QStringLiteral("com.listery.french"),
               QStringLiteral("按 Alt+F 能反查到法汉插件"));
-#ifdef Q_OS_WIN
         check(frenchConfig, QStringLiteral("法汉插件提供插件设置（自定义查词链接）"));
-#endif
-#ifdef Q_OS_WIN
         check(filesearchFound, QStringLiteral("plugins 目录里发现文件搜索插件"));
         check(filesearchLoaded, QStringLiteral("文件搜索插件初始化成功"));
         check(filesearchHotkey.compare(QStringLiteral("Alt+S"), Qt::CaseInsensitive) == 0,
@@ -1020,7 +1032,6 @@ int SelfTest::run()
               QStringLiteral("按 Alt+C 能反查到截图插件"));
         check(screenshotActivatable,
               QStringLiteral("截图插件声明了 activate()，可直接拉起界面（API v3）"));
-#endif
         host.setEnabled(QStringLiteral("com.listery.translator"), false);
         check(host.pluginForHotkey(QStringLiteral("Alt+E")).isEmpty(),
               QStringLiteral("禁用后热键不再命中该插件"));

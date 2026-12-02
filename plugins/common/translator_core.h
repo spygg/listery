@@ -653,6 +653,39 @@ void ensureConfigFile()
     if (!configFileExists())
         writeWholeFile(configFilePath(), defaultConfigText());
 }
+
+/** 给 shell 命令用的单引号包裹：路径里含空格/引号也不会被拆开。 */
+std::string shellQuote(const std::string &path)
+{
+    std::string quoted = "'";
+    for (char c : path) {
+        if (c == '\'')
+            quoted += "'\\''";
+        else
+            quoted.push_back(c);
+    }
+    quoted += "'";
+    return quoted;
+}
+
+bool openConfigFile()
+{
+    ensureConfigFile();
+    const std::string quoted = shellQuote(configFilePath());
+#if defined(__APPLE__)
+    const std::string command = "open " + quoted; // macOS: 默认应用打开
+#else
+    // Linux/BSD: xdg-open 优先，退而求其次 gio / kde-open。
+    if (std::system(("xdg-open " + quoted + " >/dev/null 2>&1").c_str()) == 0)
+        return true;
+    if (std::system(("gio open " + quoted + " >/dev/null 2>&1").c_str()) == 0)
+        return true;
+    if (std::system(("kde-open5 " + quoted + " >/dev/null 2>&1").c_str()) == 0)
+        return true;
+    const std::string command = "xdg-open " + quoted;
+#endif
+    return std::system((command + " >/dev/null 2>&1").c_str()) == 0;
+}
 #endif
 
 void parseConfig(const std::string &raw, Config &config)
@@ -976,13 +1009,11 @@ static void LISTERY_PLUGIN_CALL pluginCancelQuery(unsigned long long requestId)
         g_host->finish(g_host->context, requestId, nullptr);
 }
 
-#ifdef _WIN32
 static int LISTERY_PLUGIN_CALL pluginConfigure(void *nativeParentWindow)
 {
     (void)nativeParentWindow;
     return openConfigFile() ? 0 : 1;
 }
-#endif
 
 static const ListeryPluginV1 kPlugin = {
     LISTERY_PLUGIN_API_VERSION,
@@ -995,11 +1026,7 @@ static const ListeryPluginV1 kPlugin = {
     pluginShutdown,
     pluginBeginQuery,
     pluginCancelQuery,
-#ifdef _WIN32
-    pluginConfigure,
-#else
-    nullptr, // 非 Windows 平台没有内置编辑器，配置文件在首次加载时生成
-#endif
+    pluginConfigure, // 三平台都用系统默认应用打开 ini（Windows 用 ShellExecuteW）
     nullptr, // setResultSort：翻译结果不支持表头排序
     nullptr  // activate：翻译插件只走查询面板
 };

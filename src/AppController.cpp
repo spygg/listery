@@ -50,7 +50,8 @@ const qint64 kMaxScanIntervalMs = 14LL * 24 * 60 * 60 * 1000;
 /** 调度器最长休眠时间：挂载的卷会变，至少每 3 小时重新评估一次。 */
 const qint64 kMaxPollIntervalMs = 3LL * 60 * 60 * 1000;
 
-/** 在线升级：GitHub Releases 最新版查询接口（仓库 spygg/listery）。 */
+/** 在线升级：GitHub Releases 最新版查询接口（仓库 spygg/listery）。
+ *  Updater 会自动套 gh-proxy.org 加速镜像，这里保留 GitHub 原始地址。 */
 const char *kGitHubReleasesApi = "https://api.github.com/repos/spygg/listery/releases/latest";
 /** 自动检查至少间隔一天，避免反复打扰 GitHub API 限流（匿名 60 次/小时/IP）。 */
 const qint64 kUpdateCheckIntervalMs = 24LL * 60 * 60 * 1000;
@@ -129,7 +130,7 @@ bool AppController::initialize()
     m_searchService = new SearchService(m_settings.databasePath(), this);
     QString searchError;
     if (!m_searchService->start(&searchError))
-        qWarning("Listery: 检索线程启动失败，搜索功能不可用：%s", qPrintable(searchError));
+        qWarning("Listery: 检索线程启动失败，搜索功能不可用：%s", qUtf8Printable(searchError));
 
     // 使用统计写入器：独立后台线程 + 独立连接，不占用 GUI 线程
     m_usageThread = new QThread(this);
@@ -225,7 +226,7 @@ void AppController::setupPlugins()
     if (loaded > 0) {
         qInfo("Listery: 已加载 %d 个插件", loaded);
     } else if (!error.isEmpty()) {
-        qWarning("Listery: %s", qPrintable(error));
+        qWarning("Listery: %s", qUtf8Printable(error));
     }
 
     // 应用用户设置：启用状态与自定义热键
@@ -253,7 +254,7 @@ void AppController::refreshPluginHotkeys()
         HotkeySpec spec = parseHotkey(info.hotkey);
         if (!spec.valid()) {
             qWarning("Listery: 插件 %s 的热键“%s”无法识别，已忽略",
-                     qPrintable(info.id), qPrintable(info.hotkey));
+                     qUtf8Printable(info.id), qUtf8Printable(info.hotkey));
             continue;
         }
         spec.text = info.hotkey;
@@ -379,7 +380,7 @@ void AppController::onPluginAction(const QString &action)
                                 QSystemTrayIcon::Warning, 3000);
         return;
     }
-    qWarning("Listery: 无法识别的插件动作：%s", qPrintable(action));
+    qWarning("Listery: 无法识别的插件动作：%s", qUtf8Printable(action));
 }
 
 void AppController::onPluginSessionClosed()
@@ -504,8 +505,8 @@ void AppController::onUpdateAvailable(const ReleaseInfo &release, const QString 
                                 QSystemTrayIcon::Information, 10000);
         }
         qInfo("Listery: 新版本可用 %s（当前 %s），安装包 %s",
-              qPrintable(release.version), qPrintable(current),
-              qPrintable(m_pendingInstallUrl));
+              qUtf8Printable(release.version), qUtf8Printable(current),
+              qUtf8Printable(m_pendingInstallUrl));
         return;
     }
 #endif
@@ -520,12 +521,12 @@ void AppController::onUpdateAvailable(const ReleaseInfo &release, const QString 
                             QSystemTrayIcon::Information, 10000);
     }
     qInfo("Listery: 新版本可用 %s（当前 %s），发布页 %s",
-          qPrintable(release.version), qPrintable(current), qPrintable(release.htmlUrl));
+          qUtf8Printable(release.version), qUtf8Printable(current), qUtf8Printable(release.htmlUrl));
 }
 
 void AppController::onUpdateUpToDate(const QString &current)
 {
-    qInfo("Listery: 已是最新版本 %s", qPrintable(current));
+    qInfo("Listery: 已是最新版本 %s", qUtf8Printable(current));
     m_settings.setLastUpdateCheck(QDateTime::currentMSecsSinceEpoch());
     if (m_updateNotify && m_tray) {
         m_tray->showMessage(QStringLiteral("Listery"),
@@ -537,7 +538,7 @@ void AppController::onUpdateUpToDate(const QString &current)
 
 void AppController::onUpdateCheckFailed(const QString &error)
 {
-    qWarning("Listery: 更新检查失败：%s", qPrintable(error));
+    qWarning("Listery: 更新检查失败：%s", qUtf8Printable(error));
     if (m_updateNotify && m_tray) {
         m_tray->showMessage(QStringLiteral("Listery"),
                             tr("检查更新失败：%1").arg(error),
@@ -555,7 +556,7 @@ void AppController::openPendingUpdate()
         m_pendingInstallUrl.clear();
         m_pendingInstallFile.clear();
         if (m_updater && m_updater->downloadInstaller(url, file)) {
-            qInfo("Listery: 开始下载更新包到 %s", qPrintable(file));
+            qInfo("Listery: 开始下载更新包到 %s", qUtf8Printable(file));
             if (m_tray) {
                 m_tray->showMessage(QStringLiteral("Listery"), tr("正在下载更新…"),
                                     QSystemTrayIcon::Information, 3000);
@@ -572,7 +573,7 @@ void AppController::openPendingUpdate()
 void AppController::onUpdateDownloadFinished(const QString &filePath, const QString &error)
 {
     if (!error.isEmpty()) {
-        qWarning("Listery: 更新包下载失败：%s", qPrintable(error));
+        qWarning("Listery: 更新包下载失败：%s", qUtf8Printable(error));
         if (m_tray) {
             m_tray->showMessage(QStringLiteral("Listery"),
                                 tr("更新下载失败：%1").arg(error),
@@ -581,7 +582,7 @@ void AppController::onUpdateDownloadFinished(const QString &filePath, const QStr
         return;
     }
 
-    qInfo("Listery: 更新包已下载：%s", qPrintable(filePath));
+    qInfo("Listery: 更新包已下载：%s", qUtf8Printable(filePath));
     if (m_tray) {
         m_tray->showMessage(QStringLiteral("Listery"), tr("更新已下载，正在安装…"),
                             QSystemTrayIcon::Information, 4000);
@@ -627,7 +628,7 @@ bool AppController::setupSingleInstance()
     QLocalServer::removeServer(key);
     if (!m_server->listen(key)) {
         // 拿不到单实例锁说明已有实例在运行：只能退出，否则会出现两个钩子和两个扫描线程写同一索引库
-        qWarning("Listery: 单实例监听失败，退出：%s", qPrintable(m_server->errorString()));
+        qWarning("Listery: 单实例监听失败，退出：%s", qUtf8Printable(m_server->errorString()));
         return false;
     }
     return true;
@@ -655,7 +656,7 @@ void AppController::setupHotkey()
     connect(m_hook, &GlobalHotkeys::activated, this, &AppController::showLauncher);
     connect(m_hook, &GlobalHotkeys::hotkeyTriggered, this, &AppController::onHotkeyTriggered);
     connect(m_hook, &GlobalHotkeys::failed, this, [this](const QString &reason) {
-        qWarning("Listery: %s", qPrintable(reason));
+        qWarning("Listery: %s", qUtf8Printable(reason));
         if (m_tray)
             m_tray->showMessage(QStringLiteral("Listery"),
                                 tr("双击 Ctrl 不可用：%1\n可先用托盘菜单打开搜索框")
@@ -966,7 +967,7 @@ void AppController::onLaunchRequested(const ExecutableRecord &record, bool asAdm
                                 tr("启动失败：\n%1\n%2").arg(record.path, error),
                                 QSystemTrayIcon::Warning, 4000);
         else
-            qWarning("Listery: 启动失败：%s | %s", qPrintable(record.path), qPrintable(error));
+            qWarning("Listery: 启动失败：%s | %s", qUtf8Printable(record.path), qUtf8Printable(error));
         return;
     }
 
@@ -986,7 +987,7 @@ void AppController::onRevealRequested(const ExecutableRecord &record)
                                 tr("无法定位：\n%1\n%2").arg(record.path, error),
                                 QSystemTrayIcon::Warning, 4000);
         else
-            qWarning("Listery: 无法定位：%s | %s", qPrintable(record.path), qPrintable(error));
+            qWarning("Listery: 无法定位：%s | %s", qUtf8Printable(record.path), qUtf8Printable(error));
         return;
     }
     m_window->dismiss();
@@ -1101,10 +1102,10 @@ void AppController::applyAutoStart()
         // 抢走自启项：那份构建旁边没有 Qt 运行库，下次开机就是启动即崩。
         if (!Autostart::pointsToExistingExecutable()) {
             if (!Autostart::setEnabled(true, &error))
-                qWarning("Listery: 写入开机自启动失败：%s", qPrintable(error));
+                qWarning("Listery: 写入开机自启动失败：%s", qUtf8Printable(error));
         }
     } else if (Autostart::isEnabled()) {
         if (!Autostart::setEnabled(false, &error))
-            qWarning("Listery: 取消开机自启动失败：%s", qPrintable(error));
+            qWarning("Listery: 取消开机自启动失败：%s", qUtf8Printable(error));
     }
 }

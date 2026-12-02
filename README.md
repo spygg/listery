@@ -36,7 +36,7 @@
 | **智能扫描** | 按分区自适应调度：没装过软件的分区自动降低扫描频率；Linux 上直接读 locate 快照 |
 | **英汉翻译** | `Alt+E` 唤起翻译插件，输入英文给汉语、输入汉语给英文，回车把译文复制到剪贴板 |
 | **文件搜索** | `Alt+S` 唤起，自建紧凑索引检索文件和文件夹（像 Everything 一样文件夹排在前面，后面紧跟文件夹里的内容）；结果按「名称 / 路径 / 大小 / 修改日期」等列展示（列可在配置里选），支持 `ext:` / `path:` / `full:` / `re:` 过滤和 `D:\*关键词*` 通配符路径，单击或回车直接打开；结果面板可「固定」，点击表头按列排序（参照 Everything） |
-| **截图（Windows）** | `Alt+C` 直接拉起截图：支持桌面 / 窗口 / 区域三种方式，截完可矩形 / 椭圆 / 箭头 / 画笔 / 文字标注，一键复制到剪贴板或保存为 PNG / JPEG / BMP |
+| **截图** | `Alt+C` 直接拉起截图：支持桌面 / 窗口 / 区域三种方式，截完可矩形 / 椭圆 / 箭头 / 画笔 / 文字标注，一键复制到剪贴板或保存为 PNG / JPEG / BMP |
 | **插件机制** | 纯 C ABI 的插件接口：插件不依赖 Qt / OpenSSL，第三方可自行扩展（见 [插件开发指南](docs/PLUGINS.md)） |
 | **在线升级** | 自动检测 GitHub Release 最新版（语义化版本比较，能正确处理 `1.10.0 > 1.2.0`）；Windows 下发现新版本后点托盘提示即可**内置下载安装包**，下载完主程序先退出再静默安装，不用手动去网站找 |
 | **日志轮转** | 运行日志只保留最近 3 天，启动前自动裁剪，不会无限膨胀 |
@@ -58,7 +58,7 @@
 | `双击 Ctrl` | 唤起 / 隐藏搜索面板 |
 | `Alt+E` | 唤起英汉翻译插件（可在插件管理里改或清空） |
 | `Alt+S` | 唤起文件搜索插件（可在插件管理里改或清空） |
-| `Alt+C` | 直接截图（桌面 / 窗口 / 区域，Windows） |
+| `Alt+C` | 直接截图（桌面 / 窗口 / 区域） |
 | `↑` `↓` `PgUp` `PgDn` | 在候选里移动 |
 | `Enter` / 鼠标单击 | 运行选中的结果 |
 | `Ctrl + Enter` | 在文件管理器中定位 |
@@ -74,17 +74,17 @@
 | --- | --- | --- |
 | 英汉翻译（`translator`） | `Alt+E` | 有道词典 suggest 接口的中英双向翻译，整句也能翻；回车复制译文，可切换 Google 后端（`LISTERY_TRANSLATOR_ENDPOINT=google`） |
 | 文件搜索（`filesearch`） | `Alt+S` | 自建紧凑索引检索文件和文件夹（文件夹优先，其后是文件夹里的内容），Everything 风格分列展示，支持 `ext:pdf`、`path:项目名` 过滤和 `re:` 正则、`full:` 完整路径与 `D:\*关键词*` 通配符搜索；单击或回车打开结果 |
-| 截图（`screenshot`，仅 Windows） | `Alt+C` | 不经过搜索面板，直接弹出全屏截图遮罩：桌面 / 窗口 / 区域三种方式；截图后进入编辑器，可矩形 / 椭圆 / 箭头 / 画笔 / 文字标注、撤销，复制到剪贴板（CF_DIB + PNG）或保存为 PNG / JPEG / BMP |
+| 截图（`screenshot`） | `Alt+C` | 不经过搜索面板，直接弹出全屏截图遮罩：桌面 / 窗口 / 区域三种方式；截图后进入编辑器，可矩形 / 椭圆 / 箭头 / 画笔 / 文字标注、撤销，复制到系统剪贴板（PNG / BMP / 原生图片格式）或保存为 PNG / JPEG / BMP |
 
 - 「设置 → 插件管理…」打开独立的插件管理对话框，可逐个启用/禁用、改热键（写法如 `Alt+E`、`Ctrl+Shift+F1`），也能打开插件自带的设置界面；
 - 翻译插件支持自定义查词链接：在插件管理里点「插件设置…」打开 `translator.ini` / `french.ini`，填写 `url=https://example.com/lookup?q={query}` 并可用 `format=youdao|google|text` 指定返回格式，保存后下一次查词立即生效；
 - 文件搜索索引闲置 10 分钟后自动卸载，按 `Alt+S` 打开面板时在后台预热加载（通常 0.2–0.5 秒），平时不白占内存；
-- 文件搜索**默认不是全盘索引**：只扫「用户目录 + Public + 非系统固定磁盘」，跳过隐藏/系统属性文件，并排除 `Windows` / `Program Files` / `AppData` 等 24 个目录名（完整清单见 `filesearch.ini` 注释）；但当前用户的 `AppData\Local` 与 `AppData\Roaming` 会作为显式扫描根单独索引，所以装在里面的应用（豆包、福瑞音乐等）及其数据目录也能搜到。要 Everything 那种「所有文件」覆盖，在 `!config` 里设 `index_scope=all`（或输入 `!scope all`）再 `!reindex`：此时覆盖所有固定磁盘（含系统盘 `C:\`）、纳入隐藏与系统文件、去掉内置目录排除，只保留回收站 / 系统卷信息等安全项。代价是首次建库明显变慢、快照更大，所以默认不开。只想要隐藏/系统文件、不想扫系统盘，单独设 `include_hidden=1` 即可；
+- 文件搜索**默认不是全盘索引**：只扫「用户目录 + Public + 非系统固定磁盘」，跳过隐藏/系统属性文件，并排除 `Windows` / `Program Files` / `AppData` 等 24 个目录名（完整清单见 `filesearch.ini` 注释）；但当前用户的 `AppData\Local` 与 `AppData\Roaming` 会作为显式扫描根单独索引，所以装在里面的应用（豆包、福瑞音乐等）及其数据目录也能搜到。要 Everything 那种「所有文件」覆盖，在 `!config` 里设 `index_scope=all`（或输入 `!scope all`）再 `!reindex`：此时覆盖所有固定磁盘（含系统盘 `C:\`）、纳入隐藏与系统文件、去掉内置目录排除，只保留回收站 / 系统卷信息等安全项。代价是首次建库明显变慢、快照更大，所以默认不开。只想要隐藏/系统文件、不想扫系统盘，单独设 `include_hidden=1` 即可。Unix 上默认扫 `$HOME` + `/usr` + `/opt` + `/media`、`/mnt`、`/run/media`（macOS 另加 `/Volumes`）下的挂载点，`$HOME/.local/share`（或 `$XDG_DATA_HOME`）作为补充根单独索引；`index_scope=all` 时从 `/` 开始并跳过 `/proc` `/sys` `/dev` `/run`；配置与快照在 `$XDG_DATA_HOME/Listery/FileSearch/`；
 - 结果列在 `!config` 打开的 `filesearch.ini` 里用 `columns=` 选择，例如 `columns=name,path,size,mtime`；可选 `name`（名称）、`path`（完整路径）、`dir`（所在目录）、`size`（大小）、`mtime`（修改日期）、`ctime`（创建日期）、`ext`（扩展名），按书写顺序从左到右排列，写 `off` 回到经典两行视图。也可以直接在搜索框输入 `!columns name,dir,size,mtime`，立即生效并写回配置；`!status` 会显示当前索引范围与列；
 - **固定结果面板**：输入框右侧的「固定」按钮可勾选（也对应「设置 → 固定结果面板」）。固定后，选中并运行结果、切换程序/文件插件都不会再把面板收起，适合连续挑文件；`Esc` 仍然强制关闭，但固定状态会保留，下次唤起继续固定。状态写入 `ui/pinResults`，跨重启生效；
 - **表头点击排序（Everything 风格）**：列视图下点击「名称 / 路径 / 大小 / 修改日期 / 创建日期 / 扩展名」等表头即可排序。同一列再点一次翻转方向，换列默认从升序开始；当前列右侧画蓝色三角（向上升序、向下降序），可排序列悬停显示手型光标。排序会重新查询列表并写入 `filesearch.ini` 的 `sort_mode` / `sort_desc`，跨查询、跨重启保留；`!sort name|size|mtime|ctime|path|dir|ext [asc|desc]` 与点击表头写的是同一份配置；
 - 托盘菜单的「插件」子菜单也能直接唤起插件（热键不可用时的兜底）；
-- 截图插件通过 API v3 的 `activate()` 直接运行自己的 Win32 界面（不进入查询面板）：默认 `Alt+C`，遮罩里可点「区域 / 窗口 / 桌面」或在键盘上按 `1` / `2` / `3` 切换，`Esc` 或右键取消；窗口模式只截客户区（不含标题栏、边框和最小化/最大化/关闭按钮）；编辑器窗口无系统标题栏，拖动工具栏空白处移动、双击最大化/还原，`Esc` 或「关闭」退出；编辑器里 `Ctrl+Z` 撤销、`Ctrl+C` 复制、`Ctrl+S` 保存，工具快捷键为 `R` / `E` / `A` / `P` / `T`；文字工具在画布上点击后直接键入（支持中文输入法组字预览），回车确认、Esc 取消、点击别处提交，`Ctrl+V` 粘贴；
+- 截图插件通过 API v3 的 `activate()` 直接运行自己的 Qt 界面（不进入查询面板，三平台可用）：默认 `Alt+C`，遮罩里可点「区域 / 窗口 / 桌面」或在键盘上按 `1` / `2` / `3` 切换，`Esc` 或右键取消；窗口模式只截客户区（不含标题栏、边框和最小化/最大化/关闭按钮）；编辑器窗口无系统标题栏，拖动工具栏空白处移动、双击最大化/还原，`Esc` 或「关闭」退出；编辑器里 `Ctrl+Z` 撤销、`Ctrl+C` 复制、`Ctrl+S` 保存，工具快捷键为 `R` / `E` / `A` / `P` / `T`；文字工具在画布上点击后直接键入（支持中文输入法组字预览），回车确认、Esc 取消、点击别处提交，`Ctrl+V` 粘贴；
 - 想自己写插件：[插件开发指南](docs/PLUGINS.md)（[English](docs/PLUGINS_EN.md)），含最小示例、action 协议与 CMake 模板；
 - 插件加载失败不会弹窗，原因显示在插件管理对话框里；插件日志写进 `logs/YYYYMMDD.txt`。
 
@@ -217,6 +217,7 @@ Linux / macOS 把 `build\listery.exe` 换成 `./build/listery`，其余参数相
 | 启动程序 | `ShellExecuteW`（`runas` 提权） | `QProcess::startDetached`；提权走 `pkexec` | LaunchServices `open`（`.app` 包自动识别）；提权走 `osascript` |
 | 打开所在位置 | `explorer /select` | nautilus / dolphin / nemo / thunar，失败回退 `xdg-open` | `open -R` |
 | 开机自启动 | HKCU `...\CurrentVersion\Run` | `~/.config/autostart/listery.desktop` | `~/Library/LaunchAgents/com.listery.launcher.plist` |
+| 内置插件 | 翻译 / 文件搜索 / 截图均可用 | 同左（截图为 Qt 实现；Wayland 下窗口识别受限，可改用区域选择） | 同左 |
 
 **验证范围（如实说明）**：
 
@@ -233,8 +234,8 @@ listery/
 ├─ .github/workflows/release.yml   # 四目标（含 XP）矩阵构建 + Windows 安装版
 ├─ sdk/listery_plugin_api.h        # 插件 ABI（纯 C，随发布分发给第三方开发者）
 ├─ plugins/translator/             # 内置插件：英汉翻译（零依赖，只调宿主 httpGet）
-├─ plugins/filesearch/             # 内置插件：文件搜索（自建紧凑索引，Windows）
-├─ plugins/screenshot/             # 内置插件：截图（Win32 + GDI+，Windows）
+├─ plugins/filesearch/             # 内置插件：文件搜索（自建紧凑索引，三平台）
+├─ plugins/screenshot/             # 内置插件：截图（Qt Widgets，三平台）
 ├─ installer/windows/listery.iss   # Inno Setup 安装脚本
 ├─ src/
 │  ├─ main.cpp                 程序入口、单实例、预览与自检开关

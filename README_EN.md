@@ -58,7 +58,7 @@ A Listary-style quick launcher written in Qt / C++: index every executable → d
 | `Double Ctrl` | Show / hide the launcher |
 | `Alt+E` | Open the EN↔ZH translator plugin (reassignable in Plugin Manager) |
 | `Alt+S` | Open the file search plugin (reassignable in Plugin Manager) |
-| `Alt+C` | Take a screenshot (desktop / window / region, Windows) |
+| `Alt+C` | Take a screenshot (desktop / window / region) |
 | `↑` `↓` `PgUp` `PgDn` | Move through results |
 | `Enter` / mouse click | Launch the selected result |
 | `Ctrl + Enter` | Reveal it in the file manager |
@@ -75,17 +75,17 @@ They need **no Qt and no OpenSSL** — the host performs network requests on the
 | --- | --- | --- |
 | EN↔ZH translator (`translator`) | `Alt+E` | Youdao dictionary suggest API, both directions, whole sentences too; Enter copies the result. Switch backends with `LISTERY_TRANSLATOR_ENDPOINT=google` |
 | File search (`filesearch`) | `Alt+S` | Compact self-built index that finds folders too (folders first, followed by their contents), Everything-style columns, `ext:pdf` / `path:project` filters plus `re:` regex, `full:` path search and `D:\*keyword*` wildcards; click or press Enter to open a result |
-| Screenshot (`screenshot`, Windows only) | `Alt+C` | Skips the launcher and opens a full-screen capture overlay: desktop, window or region. The editor offers rectangles, ellipses, arrows, a pen and text with undo, then copies to the clipboard (CF_DIB + PNG) or saves as PNG / JPEG / BMP |
+| Screenshot (`screenshot`) | `Alt+C` | Skips the launcher and opens a full-screen capture overlay: desktop, window or region. The editor offers rectangles, ellipses, arrows, a pen and text with undo, then copies to the system clipboard (PNG / BMP / native image formats) or saves as PNG / JPEG / BMP |
 
 - Settings → Plugin Manager… opens a standalone dialog to enable/disable each plugin, reassign its hotkey (`Alt+E`, `Ctrl+Shift+F1`, …), and open plugin-provided settings;
 - The translator plugins accept a custom lookup URL: open `translator.ini` / `french.ini` from Plugin Manager, set `url=https://example.com/lookup?q={query}` and optionally `format=youdao|google|text`; changes apply on the next query;
 - The file search index unloads after 10 idle minutes and warms up in the background when `Alt+S` opens the panel (usually 0.2–0.5 s), so it doesn't sit on hundreds of megabytes;
-- File search is **not all-files by default**: it scans the user profile, Public and non-system fixed drives, skips hidden/system entries and excludes 24 directory names such as `Windows`, `Program Files` and `AppData` (full list in `filesearch.ini`); the current user's `AppData\Local` and `AppData\Roaming` are still scanned as explicit roots, so apps installed there (Doubao, Furui Music, etc.) and their data folders remain searchable. For Everything-like coverage set `index_scope=all` in `!config` (or type `!scope all`) and run `!reindex`: every fixed volume including `C:\` is scanned, hidden and system files are included, and the built-in directory exclusions are dropped except for a few safety ones. The first build is noticeably slower and the snapshot bigger, which is why it is off by default. To include hidden/system files without scanning the system volume, set `include_hidden=1` alone;
+- File search is **not all-files by default**: it scans the user profile, Public and non-system fixed drives, skips hidden/system entries and excludes 24 directory names such as `Windows`, `Program Files` and `AppData` (full list in `filesearch.ini`); the current user's `AppData\Local` and `AppData\Roaming` are still scanned as explicit roots, so apps installed there (Doubao, Furui Music, etc.) and their data folders remain searchable. For Everything-like coverage set `index_scope=all` in `!config` (or type `!scope all`) and run `!reindex`: every fixed volume including `C:\` is scanned, hidden and system files are included, and the built-in directory exclusions are dropped except for a few safety ones. The first build is noticeably slower and the snapshot bigger, which is why it is off by default. To include hidden/system files without scanning the system volume, set `include_hidden=1` alone. On Unix the defaults are `$HOME` + `/usr` + `/opt` plus mount points under `/media`, `/mnt` and `/run/media` (plus `/Volumes` on macOS), with `$HOME/.local/share` (or `$XDG_DATA_HOME`) indexed as an extra root; `index_scope=all` starts at `/` and skips `/proc` `/sys` `/dev` `/run`; config and snapshot live in `$XDG_DATA_HOME/Listery/FileSearch/`;
 - Result columns are chosen with `columns=` in `filesearch.ini` (open it with `!config`), e.g. `columns=name,path,size,mtime`. Available: `name`, `path` (full path), `dir` (containing folder), `size`, `mtime` (modified), `ctime` (created), `ext` (extension); they appear in the order written, and `off` restores the classic two-line view. `!columns name,dir,size,mtime` applies the change immediately and persists it; `!status` shows the current scope and columns;
 - **Pin the result panel**: the `Pin` button at the right edge of the search box (also Settings → pin results) keeps the panel open after you open a result or switch between the app and file-search plugins, which is handy when picking several files. `Esc` still closes it, and the pin preference is kept for the next invocation. The state lives in `ui/pinResults` and survives restarts;
 - **Click a column header to sort (Everything-style)**: clicking Name / Path / Size / Date Modified / Date Created / Extension sorts on that column. Clicking the same header flips the direction; switching to another column starts ascending. A blue triangle marks the active column (up = ascending, down = descending) and sortable headers show a pointing-hand cursor. Each click re-runs the query and writes `sort_mode` / `sort_desc` to `filesearch.ini`, so the choice survives queries and restarts; `!sort name|size|mtime|ctime|path|dir|ext [asc|desc]` edits the same settings;
 - The tray's Plugins submenu opens a plugin directly (fallback when hotkeys are unavailable);
-- The screenshot plugin uses the API v3 `activate()` hook to run its own Win32 UI without the query panel: `Alt+C` by default, then click Region / Window / Desktop or press `1` / `2` / `3`; `Esc` or right-click cancels. Window mode captures the client area only (no title bar, border or minimize/maximize/close buttons). The editor has no system title bar: drag the empty toolbar area to move it, double-click to maximize/restore, and press `Esc` or click Close to exit. In the editor, `Ctrl+Z` undoes, `Ctrl+C` copies, `Ctrl+S` saves, and `R` / `E` / `A` / `P` / `T` switch tools. With the text tool, click the canvas and type directly (IME composition preview is supported): Enter confirms, Esc cancels, clicking elsewhere commits, and `Ctrl+V` pastes;
+- The screenshot plugin uses the API v3 `activate()` hook to run its own Qt UI without the query panel (all three platforms): `Alt+C` by default, then click Region / Window / Desktop or press `1` / `2` / `3`; `Esc` or right-click cancels. Window mode captures the client area only (no title bar, border or minimize/maximize/close buttons). The editor has no system title bar: drag the empty toolbar area to move it, double-click to maximize/restore, and press `Esc` or click Close to exit. In the editor, `Ctrl+Z` undoes, `Ctrl+C` copies, `Ctrl+S` saves, and `R` / `E` / `A` / `P` / `T` switch tools. With the text tool, click the canvas and type directly (IME composition preview is supported): Enter confirms, Esc cancels, clicking elsewhere commits, and `Ctrl+V` pastes;
 - To write your own: [plugin guide](docs/PLUGINS_EN.md) ([中文](docs/PLUGINS.md)) with a minimal sample, the action protocol and a CMake template;
 - Load failures never pop a dialog — the reason is shown in Plugin Manager, and plugin logs go to `logs/YYYYMMDD.txt`.
 
@@ -218,6 +218,7 @@ All three platforms share the same indexing, search, ranking and UI code. Platfo
 | Launching | `ShellExecuteW` (`runas` elevation) | `QProcess::startDetached`; elevation via `pkexec` | LaunchServices `open` (unwraps `.app` bundles); elevation via `osascript` |
 | Reveal in folder | `explorer /select` | nautilus / dolphin / nemo / thunar, falling back to `xdg-open` | `open -R` |
 | Autostart | HKCU `...\CurrentVersion\Run` | `~/.config/autostart/listery.desktop` | `~/Library/LaunchAgents/com.listery.launcher.plist` |
+| Built-in plugins | Translator / file search / screenshot all available | Same (screenshot uses Qt; window detection limited under Wayland, use region mode) | Same |
 
 **Verification status (stated honestly)**:
 
@@ -234,8 +235,8 @@ listery/
 ├─ .github/workflows/release.yml   # four-target matrix build + Windows installer
 ├─ sdk/listery_plugin_api.h        # plugin ABI (pure C, shipped for third-party devs)
 ├─ plugins/translator/             # bundled plugin: EN<->ZH translator (zero deps)
-├─ plugins/filesearch/             # bundled plugin: file search (compact index, Windows)
-├─ plugins/screenshot/             # bundled plugin: screenshot (Win32 + GDI+, Windows)
+├─ plugins/filesearch/             # bundled plugin: file search (compact index, all platforms)
+├─ plugins/screenshot/             # bundled plugin: screenshot (Qt Widgets, all platforms)
 ├─ installer/windows/listery.iss   # Inno Setup script
 ├─ src/
 │  ├─ main.cpp                 entry point, single instance, preview & selftest switches

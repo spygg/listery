@@ -3,6 +3,8 @@
 A Listery plugin is a **plain shared library** behind a **pure C ABI**: no C++ objects cross the
 boundary, no Qt, no OpenSSL. The same binary therefore loads into the Qt 5.7 (Windows XP),
 Qt 5.15 and Qt 6 builds of Listery.
+> Exception: the built-in screenshot plugin uses Qt Widgets for its cross-platform UI (via `activate()`)
+> and is built with the same Qt toolchain as the host. Third-party plugins should stay dependency-free.
 
 - Header: [`sdk/listery_plugin_api.h`](../sdk/listery_plugin_api.h)
 - Reference implementation: [`plugins/translator/`](../plugins/translator/) (EN↔ZH translator, ~400 lines, zero dependencies)
@@ -256,5 +258,5 @@ target_include_directories(my_plugin PRIVATE <sdk dir>)
 
 - Plugins can be **query plugins** (`beginQuery`) or **direct-activation plugins** (API 3 `activate`, like the screenshot plugin); no persistent panels, background tasks or custom row rendering yet;
 - Plugins stay loaded for the process lifetime (restart Listery to pick up a new file);
-- `configure` receives a native window handle — draw your own UI, don't rely on Qt;
+- `configure` receives a native window handle — draw your own UI; third-party plugins should not rely on Qt (the built-in screenshot plugin is built with the host's toolchain and is an exception);
 - On Linux, Wayland sessions cannot observe global keys, so hotkeys don't work there (the tray menu still opens plugins).

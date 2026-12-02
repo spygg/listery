@@ -9,32 +9,18 @@
 
 #include "file_index.h"
 #include "file_scanner.h"
-
-#ifndef WIN32_LEAN_AND_MEAN
-#  define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#  define NOMINMAX
-#endif
-#include <windows.h>
-#include <shellapi.h>
+#include "platform.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
-#include <cwctype>
+#include <cwchar>
 #include <string>
 #include <vector>
 
 namespace {
-
-std::wstring fromUtf8(const std::string &text)
-{
-    return filesearch::utf8ToWide(text);
-}
 
 double elapsedMs(std::chrono::steady_clock::time_point start,
                  std::chrono::steady_clock::time_point end)
@@ -51,13 +37,6 @@ size_t indexBytes(const filesearch::Index &index)
            + index.dirSigs.size() * sizeof(filesearch::Signature256);
 }
 
-std::wstring currentDirectory()
-{
-    wchar_t buffer[MAX_PATH * 4] = {};
-    const DWORD length = GetCurrentDirectoryW(MAX_PATH * 4, buffer);
-    return length > 0 ? std::wstring(buffer, length) : std::wstring(L".");
-}
-
 void printUsage()
 {
     std::printf("用法: filesearch_bench [root ...] [--query 关键字] [--iterations N] "
@@ -69,14 +48,9 @@ void printUsage()
 
 int main()
 {
-    SetConsoleOutputCP(CP_UTF8);
+    filesearch::platform::setupConsoleUtf8();
 
-    int argc = 0;
-    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (argv == nullptr) {
-        std::printf("无法读取命令行参数\n");
-        return 1;
-    }
+    const std::vector<std::wstring> args = filesearch::platform::commandLineArguments();
 
     filesearch::ScanConfig config;
     std::vector<std::string> queries;
@@ -85,63 +59,56 @@ int main()
     std::wstring savePath;
     std::wstring loadPath;
 
-    for (int i = 1; i < argc; ++i) {
-        const std::wstring arg = argv[i];
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::wstring &arg = args[i];
         if (arg == L"--help" || arg == L"-h") {
             printUsage();
-            LocalFree(argv);
             return 0;
         }
-        if (arg == L"--query" && i + 1 < argc) {
-            queries.push_back(filesearch::wideToUtf8(argv[++i]));
+        if (arg == L"--query" && i + 1 < args.size()) {
+            queries.push_back(filesearch::wideToUtf8(args[++i]));
             continue;
         }
-        if (arg == L"--iterations" && i + 1 < argc) {
-            iterations = static_cast<int>(wcstol(argv[++i], nullptr, 10));
+        if (arg == L"--iterations" && i + 1 < args.size()) {
+            iterations = static_cast<int>(std::wcstol(args[++i].c_str(), nullptr, 10));
             continue;
         }
-        if (arg == L"--limit" && i + 1 < argc) {
-            limit = static_cast<int>(wcstol(argv[++i], nullptr, 10));
+        if (arg == L"--limit" && i + 1 < args.size()) {
+            limit = static_cast<int>(std::wcstol(args[++i].c_str(), nullptr, 10));
             continue;
         }
-        if (arg == L"--save" && i + 1 < argc) {
-            savePath = argv[++i];
+        if (arg == L"--save" && i + 1 < args.size()) {
+            savePath = args[++i];
             continue;
         }
-        if (arg == L"--exclude-name" && i + 1 < argc) {
-            std::wstring name = argv[++i];
-            for (wchar_t &ch : name)
-                ch = static_cast<wchar_t>(std::towlower(ch));
-            config.excludeNames.push_back(name);
+        if (arg == L"--exclude-name" && i + 1 < args.size()) {
+            config.excludeNames.push_back(
+                filesearch::platform::lowerWide(args[++i]));
             continue;
         }
-        if (arg == L"--exclude-prefix" && i + 1 < argc) {
-            std::wstring prefix = argv[++i];
-            for (wchar_t &ch : prefix)
-                ch = static_cast<wchar_t>(std::towlower(ch));
-            config.excludePrefixes.push_back(prefix);
+        if (arg == L"--exclude-prefix" && i + 1 < args.size()) {
+            config.excludePrefixes.push_back(filesearch::platform::lowerWide(
+                filesearch::platform::normalizeSeparators(args[++i])));
             continue;
         }
         if (arg == L"--include-hidden") {
             config.includeHidden = true;
             continue;
         }
-        if (arg == L"--load" && i + 1 < argc) {
-            loadPath = argv[++i];
+        if (arg == L"--load" && i + 1 < args.size()) {
+            loadPath = args[++i];
             continue;
         }
         if (!arg.empty() && arg[0] == L'-') {
             std::printf("未知参数: %s\n", filesearch::wideToUtf8(arg).c_str());
             printUsage();
-            LocalFree(argv);
             return 2;
         }
-        config.roots.push_back(arg);
+        config.roots.push_back(filesearch::platform::normalizeSeparators(arg));
     }
-    LocalFree(argv);
 
     if (config.roots.empty())
-        config.roots.push_back(currentDirectory());
+        config.roots.push_back(filesearch::platform::currentDirectory());
     if (queries.empty())
         queries = {"a", "test", "chrome", "setup", "pdf", "src"};
 
@@ -213,7 +180,8 @@ int main()
                     continue;
                 std::string dir;
                 filesearch::buildDirPath(index, index.files[hit].dirId, dir);
-                std::printf("    %s\\%s\n", dir.c_str(), name.c_str());
+                std::printf("    %s%c%s\n", dir.c_str(), filesearch::platform::pathSeparatorChar(),
+                            name.c_str());
             }
         }
         std::printf("\n");

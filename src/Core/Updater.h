@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 class HttpClient;
@@ -55,8 +56,12 @@ public:
     static int compareVersions(const QString &a, const QString &b);
 
     /** 异步检查最新发布；结果通过信号返回。apiUrl 形如
-     *  https://api.github.com/repos/<owner>/<repo>/releases/latest */
+     *  https://api.github.com/repos/<owner>/<repo>/releases/latest
+     *  会先走 GitHub 加速镜像，失败再回退直连。 */
     void checkForUpdates(const QString &apiUrl);
+
+    /** 把 GitHub 原始地址套上加速镜像；非 GitHub 地址原样返回。 */
+    static QString mirroredUrl(const QString &url);
 
     /** 在系统默认浏览器打开 URL（无内置安装包时的兜底）。 */
     static void openUrl(const QString &url);
@@ -90,5 +95,15 @@ private slots:
     void onDownloadFinished(quint64 requestId, const QString &filePath, const QString &error);
 
 private:
+    void startNextCheck();
+    void startNextDownload();
+
     HttpClient *m_http = nullptr;
+
+    /** 检查 / 下载都按“镜像优先、直连兜底”排队，失败后自动尝试下一个。 */
+    QStringList m_checkQueue;
+    quint64 m_checkRequestId = 0;
+    QStringList m_downloadQueue;
+    QString m_downloadTarget;
+    quint64 m_downloadRequestId = 0;
 };

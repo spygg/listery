@@ -23,6 +23,11 @@ mkdir "%DIST%\platforms" "%DIST%\sqldrivers" "%DIST%\styles"
 
 copy /y "%BUILD_DIR%\listery.exe" "%DIST%\" >nul
 
+if exist "%BUILD_DIR%\plugins" (
+    mkdir "%DIST%\plugins"
+    copy /y "%BUILD_DIR%\plugins\*.dll" "%DIST%\plugins\" >nul 2>&1
+)
+
 for %%m in (Core Gui Widgets Sql Network) do (
     if exist "%QTDIR%\bin\Qt%QT_MAJOR%%%m.dll" copy /y "%QTDIR%\bin\Qt%QT_MAJOR%%%m.dll" "%DIST%\" >nul
 )
