@@ -24,6 +24,7 @@
  *   LISTERY_DICT_HOTKEY          默认热键，如 "Alt+F"
  *   LISTERY_DICT_BADGE           行首徽标，如 "法"
  *   LISTERY_DICT_LE_FOREIGN      有道的 le 参数（外语侧）
+ *   LISTERY_DICT_LE_REVERSE      可选：输入汉语时有道的 le 参数，默认 "zh"
  *   LISTERY_DICT_GOOGLE_FOREIGN  Google 的外语语言码（"en" / "fr" / ...）
  *   LISTERY_DICT_LOG_NAME        日志前缀 / User-Agent 中的名字
  *   LISTERY_DICT_ENV             覆盖数据源的环境变量名
@@ -31,6 +32,12 @@
 
 #ifndef LISTERY_DICT_ID
 #  error "translator_core.h 需要先定义 LISTERY_DICT_* 宏"
+#endif
+
+// 输入汉语时有道 suggest 的 le 参数。默认 "zh"（汉语词典，释义为外语=英语）；
+// 法汉插件必须用 "fr"（法语词典），否则输入汉语得到的是英语翻译而不是法语。
+#ifndef LISTERY_DICT_LE_REVERSE
+#  define LISTERY_DICT_LE_REVERSE "zh"
 #endif
 
 // 插件只用 getenv 读取路径/端点，不需要 MSVC 的 _s 变体
@@ -762,7 +769,8 @@ std::string targetLanguage(bool chinese)
 
 std::string leArgument(bool chinese)
 {
-    return chinese ? std::string("zh") : std::string(LISTERY_DICT_LE_FOREIGN);
+    return chinese ? std::string(LISTERY_DICT_LE_REVERSE)
+                   : std::string(LISTERY_DICT_LE_FOREIGN);
 }
 
 /** 展开自定义 URL 模板：{query}/{q}、{sl}、{tl}、{le}。 */
@@ -843,7 +851,7 @@ std::string buildUrl(const std::string &query, bool chinese, const Config &confi
     }
     return std::string("http://dict.youdao.com/suggest?num=") + std::to_string(kMaxEntries)
            + "&ver=3.0&doctype=json&cache=false&le="
-           + (chinese ? "zh" : LISTERY_DICT_LE_FOREIGN) + "&q=" + encoded;
+           + (chinese ? LISTERY_DICT_LE_REVERSE : LISTERY_DICT_LE_FOREIGN) + "&q=" + encoded;
 }
 
 void finishWithError(unsigned long long requestId, const std::string &message)
