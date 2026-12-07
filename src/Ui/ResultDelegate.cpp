@@ -49,6 +49,33 @@ QIcon iconForPath(const QString &path)
     return icon;
 }
 
+/** 目录结果使用系统（Windows 资源管理器）的文件夹图标。 */
+QIcon folderIcon()
+{
+    static const QIcon cached = [] {
+        QIcon icon = iconProvider()->icon(QFileIconProvider::Folder);
+        if (icon.isNull())
+            icon = QApplication::style()->standardIcon(QStyle::SP_DirIcon);
+        return icon;
+    }();
+    return cached;
+}
+
+/** 从插件 action（run:/open:）取出要打开或定位的本机路径。 */
+QString pluginActionPath(const QString &action)
+{
+    if (action.startsWith(QStringLiteral("run:")))
+        return action.mid(4);
+    if (action.startsWith(QStringLiteral("open:")))
+        return action.mid(5);
+    return QString();
+}
+
+QString directoryBadge()
+{
+    return QString::fromUtf8("目录");
+}
+
 int textWidth(const QFontMetrics &metrics, const QString &text)
 {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 11, 0)
@@ -510,17 +537,25 @@ void ResultDelegate::paint(QPainter *painter,
         const int badgeTop = rowRect.top() + (rowRect.height() - ResultLayout::kColumnBadgeSize) / 2;
         const QRect badgeRect(rowRect.left() + ResultLayout::kColumnLeftInset, badgeTop,
                               ResultLayout::kColumnBadgeSize, ResultLayout::kColumnBadgeSize);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(0x1A, 0x6C, 0xF0));
-        painter->drawRoundedRect(badgeRect, 4, 4);
-        QFont badgeFont(option.font);
-        badgeFont.setPixelSize(8);
-        badgeFont.setWeight(QFont::Bold);
-        painter->setFont(badgeFont);
-        painter->setPen(Qt::white);
-        painter->drawText(badgeRect, Qt::AlignCenter,
-                         result.pluginBadge.isEmpty() ? QStringLiteral("·")
-                                                      : result.pluginBadge.left(2));
+        const QString actionPath = pluginActionPath(result.pluginAction);
+        if (!actionPath.isEmpty()) {
+            // 文件管理类结果用系统图标：目录 = Windows 文件夹，文件 = 对应文件图标。
+            const bool isDirectory = result.pluginBadge == directoryBadge();
+            const QIcon icon = isDirectory ? folderIcon() : iconForPath(actionPath);
+            icon.paint(painter, badgeRect, Qt::AlignCenter, QIcon::Normal, QIcon::Off);
+        } else {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0x1A, 0x6C, 0xF0));
+            painter->drawRoundedRect(badgeRect, 4, 4);
+            QFont badgeFont(option.font);
+            badgeFont.setPixelSize(8);
+            badgeFont.setWeight(QFont::Bold);
+            painter->setFont(badgeFont);
+            painter->setPen(Qt::white);
+            painter->drawText(badgeRect, Qt::AlignCenter,
+                             result.pluginBadge.isEmpty() ? QStringLiteral("·")
+                                                          : result.pluginBadge.left(2));
+        }
 
         const QVector<QRect> rects = resultColumnRects(rowRect, model->columns());
         QFont cellFont(option.font);
@@ -544,17 +579,25 @@ void ResultDelegate::paint(QPainter *painter,
     }
 
     if (pluginRow) {
-        // 插件行没有文件图标：画一个带徽标文字的圆角色块（如“译”）
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(0x1A, 0x6C, 0xF0));
-        painter->drawRoundedRect(iconRect, 8, 8);
-        QFont badgeFont(option.font);
-        badgeFont.setPixelSize(14);
-        badgeFont.setWeight(QFont::Bold);
-        painter->setFont(badgeFont);
-        painter->setPen(Qt::white);
-        painter->drawText(iconRect, Qt::AlignCenter,
-                          result.pluginBadge.isEmpty() ? QStringLiteral("·") : result.pluginBadge);
+        const QString actionPath = pluginActionPath(result.pluginAction);
+        if (!actionPath.isEmpty()) {
+            // 带本机路径的插件结果也用系统图标；目录与文件分别对应文件夹 / 文件。
+            const bool isDirectory = result.pluginBadge == directoryBadge();
+            const QIcon icon = isDirectory ? folderIcon() : iconForPath(actionPath);
+            icon.paint(painter, iconRect, Qt::AlignCenter, QIcon::Normal, QIcon::Off);
+        } else {
+            // 纯命令 / 提示行没有文件图标：保留带徽标文字的圆角色块（如“译”）
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0x1A, 0x6C, 0xF0));
+            painter->drawRoundedRect(iconRect, 8, 8);
+            QFont badgeFont(option.font);
+            badgeFont.setPixelSize(14);
+            badgeFont.setWeight(QFont::Bold);
+            painter->setFont(badgeFont);
+            painter->setPen(Qt::white);
+            painter->drawText(iconRect, Qt::AlignCenter,
+                              result.pluginBadge.isEmpty() ? QStringLiteral("·") : result.pluginBadge);
+        }
     } else {
         iconForPath(result.record.path).paint(painter, iconRect, Qt::AlignCenter,
                                               QIcon::Normal, QIcon::Off);

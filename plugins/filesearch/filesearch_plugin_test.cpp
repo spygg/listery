@@ -306,6 +306,9 @@ int main()
     writeFile(root + L"\\a1sortest.txt", std::string(1, 'x'));
     writeFile(root + L"\\b2sortest.txt", std::string(200, 'x'));
     writeFile(root + L"\\c3sortest.txt", std::string(17u * 1024u * 1024u, 'x'));
+    // Everything 风格排序分组：目录和文件同时命中时，先目录后文件。
+    SHCreateDirectoryExW(nullptr, (root + L"\\sortmix_dir").c_str(), nullptr);
+    writeFile(root + L"\\sortmix_file", "x");
     // 显式设定三个不同的过去 mtime（a1 最早、c3 最新），不受本机时钟影响；
     // ctime 仍是创建时间（≈测试开始）。
     struct Stamp
@@ -611,6 +614,28 @@ int main()
                             rows.front().subtitle.c_str());
                 ++failures;
             }
+        }
+
+        // Everything 风格：任何排序列下都默认先列目录，再列文件。
+        {
+            std::vector<Row> commandRows;
+            std::string commandError;
+            query(plugin, "!sort name", commandRows, commandError);
+
+            std::vector<Row> mixedRows;
+            std::string mixedError;
+            const bool issued = query(plugin, "sortmix", mixedRows, mixedError);
+            const bool dirsFirst = issued && mixedRows.size() >= 2
+                                   && mixedRows[0].badge == "目录"
+                                   && mixedRows[0].title == "sortmix_dir"
+                                   && mixedRows[1].badge != "目录"
+                                   && mixedRows[1].title == "sortmix_file";
+            std::printf("排序时先目录后文件：%s（%zu 条）\n", dirsFirst ? "通过" : "失败",
+                        mixedRows.size());
+            if (!dirsFirst)
+                ++failures;
+
+            query(plugin, "!sort off", commandRows, commandError);
         }
 
         const std::string iniAfter = readFile(dataDir + L"\\filesearch.ini");
