@@ -154,7 +154,13 @@ QVector<ResultColumn> parseColumnSpec(const QString &spec)
             continue;
         ResultColumn column;
         column.label = fields.at(0);
-        column.width = qMax(0, fields.at(1).toInt());
+        const int rawWidth = fields.at(1).toInt();
+        if (rawWidth < 0) {
+            // 宽度 -1 = 伸缩列：吃掉所有剩余空间（面板拉宽时它变宽）。
+            // 老宿主读到的还是 0（弹性列），行为退化但不报错。
+            column.stretch = true;
+        }
+        column.width = qMax(0, rawWidth);
         column.rightAligned =
             fields.at(2).trimmed().compare(QLatin1String("r"), Qt::CaseInsensitive) == 0;
         // 第 4 段是排序键（可选），第 5 段是当前排序方向（可选）：
@@ -191,12 +197,16 @@ QVector<QRect> resultColumnRects(const QRect &rowRect,
     QVector<int> widths(count, 0);
     int fixedTotal = 0;
     int flexCount = 0;
+    int stretchIndex = -1;
     for (int i = 0; i < count; ++i) {
         widths[i] = qMax(0, columns.at(i).width);
-        if (widths[i] == 0)
+        if (columns.at(i).stretch) {
+            stretchIndex = i;
+        } else if (widths[i] == 0) {
             ++flexCount;
-        else
+        } else {
             fixedTotal += widths[i];
+        }
     }
 
     // 面板比固定列之和还窄（小屏/多列）：按比例压缩固定列，而不是让后面的列跑出面板
@@ -210,13 +220,33 @@ QVector<QRect> resultColumnRects(const QRect &rowRect,
             }
         }
     }
-    const int flexWidth = flexCount > 0
-        ? qMax(24, (budget - fixedTotal) / flexCount)
-        : 0;
+
+    if (stretchIndex >= 0) {
+        // 有伸缩列：其余弹性列平分一份，剩下的全部留给伸缩列。
+        // 这样面板拉宽时路径列一路变宽，而被拖成固定宽度的其它列不会白白占位。
+        const int remaining = qMax(0, budget - fixedTotal);
+        const int share = flexCount > 0 ? remaining / (flexCount + 1) : 0;
+        for (int i = 0; i < count; ++i) {
+            if (i != stretchIndex && widths[i] == 0)
+                widths[i] = share;
+        }
+        widths[stretchIndex] = qMax(0, remaining - share * flexCount);
+    } else if (flexCount > 0) {
+        const int flexWidth = (budget - fixedTotal) / flexCount;
+        for (int i = 0; i < count; ++i) {
+            if (widths[i] == 0)
+                widths[i] = qMax(24, flexWidth);
+        }
+    } else {
+        // 所有列都被固定成像素宽度：剩下的空档给最后一列，
+        // 免得面板拉宽后右边留一大片空白。
+        if (count > 0 && budget > fixedTotal)
+            widths[count - 1] += budget - fixedTotal;
+    }
 
     int x = left;
     for (int i = 0; i < count; ++i) {
-        const int width = widths[i] == 0 ? flexWidth : widths[i];
+        const int width = qMax(1, widths[i]);
         // 每列左右各留 4px 内边距：右对齐的数字列和下一列左对齐文字之间
         // 才不会只隔一个列间距、看起来粘在一起。表头与数据行共用这里，保持一致。
         rects.append(QRect(x, rowRect.top(), width, rowRect.height()).adjusted(4, 0, -4, 0));
@@ -388,6 +418,24 @@ void ResultColumnHeader::mouseMoveEvent(QMouseEvent *event)
 {
     if (m_resizeColumn >= 0) {
         const int delta = event->pos().x() - m_resizeStartX;
+        if (m_resizeStretchLeft) {
+            // 左边是伸缩列（路径）：边界右移多少，右列就窄多少，伸缩列相应变宽。
+            // 伸缩列本身永远不吃掉一个固定宽度，面板再拉宽它还能继续长。
+            const int minDelta = ResultLayout::kMinColumnWidth - m_resizeStartWidth;
+            const int maxDelta = m_resizeRightWidth - ResultLayout::kMinColumnWidth;
+            const int applied = qBound(minDelta, delta, maxDelta);
+            if (applied == 0 && !m_resizeMoved) {
+                QWidget::mouseMoveEvent(event);
+                return;
+            }
+            m_resizeMoved = true;
+            m_columns[m_resizeColumn + 1].width =
+                qMax(ResultLayout::kMinColumnWidth, m_resizeRightWidth - applied);
+            emit columnsResized(m_columns, false);
+            update();
+            QWidget::mouseMoveEvent(event);
+            return;
+        }
         const int minDelta = ResultLayout::kMinColumnWidth - m_resizeStartWidth;
         int maxDelta = m_resizeRightFixed ? m_resizeRightWidth - ResultLayout::kMinColumnWidth : 100000;
         maxDelta = qMax(minDelta, maxDelta);
@@ -435,7 +483,10 @@ void ResultColumnHeader::mousePressEvent(QMouseEvent *event)
             m_resizeColumn = divider;
             m_resizeStartX = event->pos().x();
             m_resizeStartWidth = cells.at(divider).width() + 8; // 还原左右各 4px 内边距
-            m_resizeRightFixed = divider + 1 < cells.size() && m_columns.at(divider + 1).width > 0;
+            // 左边是伸缩列时不能把它钉死：边界移动改由右列让位，伸缩列自动变宽。
+            m_resizeStretchLeft = m_columns.at(divider).stretch;
+            m_resizeRightFixed = divider + 1 < cells.size()
+                && (m_columns.at(divider + 1).width > 0 || m_resizeStretchLeft);
             m_resizeRightWidth =
                 m_resizeRightFixed ? cells.at(divider + 1).width() + 8 : 0;
             m_resizeMoved = false;

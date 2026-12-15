@@ -87,16 +87,19 @@ struct ColumnDef
     const char *label;  // 表头文字（UTF-8）
     int width;          // 0 = 弹性列，>0 = 固定像素
     char align;         // 'l' 左对齐 / 'r' 右对齐
+    bool stretch;       // true = 伸缩列：吃掉所有剩余空间（面板拉宽时它变长）
 };
 
 const ColumnDef kColumnDefs[] = {
-    {ColName, "name", "名称", 0, 'l'},
-    {ColPath, "path", "路径", 0, 'l'},
-    {ColDir, "dir", "所在目录", 0, 'l'},
-    {ColSize, "size", "大小", 92, 'r'},
-    {ColMtime, "mtime", "修改日期", 140, 'l'},
-    {ColCtime, "ctime", "创建日期", 140, 'l'},
-    {ColExt, "ext", "扩展名", 76, 'l'},
+    {ColName, "name", "名称", 0, 'l', false},
+    // 路径是最需要地方的一列：声明成伸缩列，面板拉宽时它一路变长，
+    // 其它列被拖成固定宽度后也不浪费空间（宽度 -1 是宿主认的“伸缩”标记）。
+    {ColPath, "path", "路径", 0, 'l', true},
+    {ColDir, "dir", "所在目录", 0, 'l', false},
+    {ColSize, "size", "大小", 92, 'r', false},
+    {ColMtime, "mtime", "修改日期", 140, 'l', false},
+    {ColCtime, "ctime", "创建日期", 140, 'l', false},
+    {ColExt, "ext", "扩展名", 76, 'l', false},
 };
 
 std::vector<ColumnId> defaultColumns()
@@ -211,7 +214,8 @@ std::string columnSpec(const std::vector<ColumnId> &columns, int sortMode, int s
             out.push_back('\x1F');
         out += def->label;
         out.push_back(':');
-        out += std::to_string(def->width);
+        // 伸缩列用宽度 -1 告诉宿主：它吃掉所有剩余空间，面板拉宽时跟着变长。
+        out += def->stretch ? "-1" : std::to_string(def->width);
         out.push_back(':');
         out.push_back(def->align);
         out.push_back(':');

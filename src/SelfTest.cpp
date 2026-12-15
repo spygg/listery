@@ -961,6 +961,68 @@ int SelfTest::run()
                   .arg(narrowCells.size() > 1 ? narrowCells.at(1).width() : 0)
                   .arg(wideCells.size() > 1 ? wideCells.at(1).width() : 0));
 
+        // ---- 伸缩列：宽度 -1 声明，吃掉所有剩余空间（路径列自由拉伸）----
+        const QString stretchSpec = QStringLiteral("名称:0:l:name") + QChar(0x1F)
+                                    + QStringLiteral("路径:-1:l:path") + QChar(0x1F)
+                                    + QStringLiteral("大小:92:r:size");
+        const QVector<ResultColumn> stretchColumns = parseColumnSpec(stretchSpec);
+        check(stretchColumns.size() == 3 && stretchColumns.at(1).stretch
+                  && stretchColumns.at(1).width == 0,
+              QStringLiteral("列 spec 宽度 -1 解析为伸缩列（stretch）"));
+
+        // 其余列被拖成固定宽度后，面板拉宽时多出来的空间全给伸缩列
+        QVector<ResultColumn> pinnedColumns = stretchColumns;
+        pinnedColumns[0].width = 166;  // 用户把名称拖成了固定宽
+        const QVector<QRect> pinnedNarrow =
+            resultColumnRects(QRect(0, 0, 700, 30), pinnedColumns);
+        const QVector<QRect> pinnedWide =
+            resultColumnRects(QRect(0, 0, 1400, 30), pinnedColumns);
+        const int stretchNarrow = pinnedNarrow.size() > 1 ? pinnedNarrow.at(1).width() : 0;
+        const int stretchWide = pinnedWide.size() > 1 ? pinnedWide.at(1).width() : 0;
+        // 预算多 700，固定列不变，伸缩列就该正好多吃 700
+        check(pinnedNarrow.size() == 3 && pinnedWide.size() == 3
+                  && stretchWide - stretchNarrow == 700
+                  && pinnedWide.at(0).width() == pinnedNarrow.at(0).width()
+                  && pinnedWide.at(2).width() == pinnedNarrow.at(2).width(),
+              QStringLiteral("其余列固定后，加宽的空间全给伸缩列（%1 -> %2）")
+                  .arg(stretchNarrow).arg(stretchWide));
+
+        // 拖动伸缩列右边的边界：伸缩列不能被钉死，右列（大小）让位
+        {
+            ResultColumnHeader stretchHeader;
+            stretchHeader.resize(600, ResultLayout::kColumnHeaderHeight);
+            stretchHeader.setColumns(stretchColumns);
+            QVector<ResultColumn> stretchResized;
+            QObject::connect(&stretchHeader, &ResultColumnHeader::columnsResized,
+                             [&stretchResized](const QVector<ResultColumn> &value, bool committed) {
+                                 if (committed)
+                                     stretchResized = value;
+                             });
+            const QVector<QRect> stretchCells =
+                resultColumnRects(stretchHeader.rect(), stretchColumns);
+            if (stretchCells.size() == 3) {
+                const int boundary = stretchCells.at(1).right() + 4;
+                const int y = stretchHeader.rect().center().y();
+                const int rightWidthBefore = stretchCells.at(2).width() + 8;
+                QMouseEvent press(QEvent::MouseButtonPress, QPoint(boundary, y),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent move(QEvent::MouseMove, QPoint(boundary + 40, y),
+                                 Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, QPoint(boundary + 40, y),
+                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(&stretchHeader, &press);
+                QApplication::sendEvent(&stretchHeader, &move);
+                QApplication::sendEvent(&stretchHeader, &release);
+                const int rightWidthAfter =
+                    stretchResized.isEmpty() ? -1 : stretchResized.at(2).width;
+                check(stretchResized.size() == 3
+                          && stretchResized.at(1).stretch  // 伸缩属性保留
+                          && stretchResized.at(2).width < rightWidthBefore,
+                      QStringLiteral("拖动伸缩列边界：伸缩列不被钉死，右列让位（%1 -> %2）")
+                          .arg(rightWidthBefore).arg(rightWidthAfter));
+            }
+        }
+
         // 持久化：新窗口读设置后恢复上次拖动留下的宽度
         const int remembered = panelSettings.panelWidth();
         LauncherWindow restored(&service, 10);

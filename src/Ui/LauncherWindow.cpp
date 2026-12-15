@@ -494,6 +494,10 @@ void LauncherWindow::applyColumnWidths(QVector<ResultColumn> &columns) const
     if (!m_settings || m_pluginId.isEmpty())
         return;
     for (ResultColumn &column : columns) {
+        // 伸缩列的宽度由剩余空间决定，不能被固定值覆盖，
+        // 否则面板再拉宽它也不会变长。
+        if (column.stretch)
+            continue;
         const int width = m_settings->pluginColumnWidth(m_pluginId, columnKey(column));
         if (width >= ResultLayout::kMinColumnWidth)
             column.width = width;
@@ -505,6 +509,8 @@ void LauncherWindow::saveColumnWidths(const QVector<ResultColumn> &columns) cons
     if (!m_settings || m_pluginId.isEmpty())
         return;
     for (const ResultColumn &column : columns) {
+        if (column.stretch)
+            continue;
         if (column.width >= ResultLayout::kMinColumnWidth)
             m_settings->setPluginColumnWidth(m_pluginId, columnKey(column), column.width);
     }

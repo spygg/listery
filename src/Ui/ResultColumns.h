@@ -27,6 +27,12 @@ struct ResultColumn
     QString label;
     /** 0 = 弹性列，>0 = 固定像素宽度。 */
     int width = 0;
+    /**
+     * 伸缩列：吃掉所有剩余空间（面板拉宽时它跟着变宽，其余列宽保持不变）。
+     * 插件用宽度 -1 声明。文件搜索的「路径」列就是伸缩列——
+     * 路径越长越需要地方，其余列宽固定后也不浪费空间。
+     */
+    bool stretch = false;
     bool rightAligned = false;
     /** 插件自定义的排序键；为空表示该列不可点击排序（老插件/纯展示列）。 */
     QString sortKey;
@@ -35,7 +41,8 @@ struct ResultColumn
 
     bool operator==(const ResultColumn &other) const
     {
-        return width == other.width && rightAligned == other.rightAligned
+        return width == other.width && stretch == other.stretch
+               && rightAligned == other.rightAligned
                && label == other.label && sortKey == other.sortKey
                && sortOrder == other.sortOrder;
     }
@@ -102,5 +109,7 @@ private:
     int m_resizeStartWidth = 0;
     int m_resizeRightWidth = 0;
     bool m_resizeRightFixed = false;
+    /** 拖动的那条边界左边是伸缩列：宽度改由右列让位，伸缩列不能被钉死。 */
+    bool m_resizeStretchLeft = false;
     bool m_resizeMoved = false;
 };
