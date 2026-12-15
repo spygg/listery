@@ -70,6 +70,10 @@ set(PROJECT_SOURCES
 
     src/Ui/LauncherWindow.h
     src/Ui/LauncherWindow.cpp
+    src/Ui/PanelResizeGrip.h
+    src/Ui/PanelResizeGrip.cpp
+    src/Ui/ElidedLabel.h
+    src/Ui/ElidedLabel.cpp
     src/Ui/ResultModel.h
     src/Ui/ResultModel.cpp
     src/Ui/ResultColumns.h

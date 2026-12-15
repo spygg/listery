@@ -117,7 +117,7 @@ void pruneLogs(const QString &dir, int keepDays)
 }
 
 /** 离屏渲染界面截图，用于文档配图与回归检查（不弹出任何窗口）。 */
-int renderPreview(const QString &outputPath, const QString &query)
+int renderPreview(const QString &outputPath, const QString &query, int panelWidth = 0)
 {
     QTemporaryDir tempDir;
     if (!tempDir.isValid())
@@ -177,6 +177,8 @@ int renderPreview(const QString &outputPath, const QString &query)
 
     LauncherWindow window(&service, 10);
     window.setStatusText(QStringLiteral("已索引 128,436 个可执行文件 · 更新于 10-29 21:00"));
+    if (panelWidth > 0)
+        window.setPanelWidth(panelWidth);
 
     // 只做逻辑上的“显示”，不真正映射到屏幕，避免打扰当前桌面
     window.setAttribute(Qt::WA_DontShowOnScreen, true);
@@ -207,7 +209,7 @@ int renderPreview(const QString &outputPath, const QString &query)
  * 列视图离屏预览：用构造的插件结果渲染表头 + 紧凑行，检查列宽与对齐。
  * 不启动插件、不弹窗，供 --render-columns <png> 使用。
  */
-int renderColumnPreview(const QString &outputPath)
+int renderColumnPreview(const QString &outputPath, int cardWidth = 760)
 {
     const QVector<ResultColumn> columns = parseColumnSpec(
         QString::fromUtf8("名称:0:l:name\x1F路径:0:l:path\x1F大小:92:r:size\x1F修改日期:140:l:mtime:desc"));
@@ -252,7 +254,7 @@ int renderColumnPreview(const QString &outputPath)
 
     QWidget card;
     card.setObjectName(QStringLiteral("launcherCard"));
-    card.setFixedWidth(760);
+    card.setFixedWidth(qMax(320, cardWidth));
     card.setStyleSheet(QStringLiteral("#launcherCard { background: #FFFFFF; }"));
     auto *layout = new QVBoxLayout(&card);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -356,7 +358,11 @@ int main(int argc, char *argv[])
             : QStringLiteral("c");
         if (query == QLatin1String("--empty"))
             query.clear();
-        const int result = renderPreview(arguments.at(previewIndex + 1), query);
+        // 可选的第 4 个参数：面板宽度（用来检查加宽后的版式）
+        const int panelWidth = (previewIndex + 3 < arguments.size())
+            ? arguments.at(previewIndex + 3).toInt()
+            : 0;
+        const int result = renderPreview(arguments.at(previewIndex + 1), query, panelWidth);
         if (g_logFile)
             g_logFile->flush();
         return result;
@@ -364,7 +370,11 @@ int main(int argc, char *argv[])
 
     const int columnPreview = arguments.indexOf(QStringLiteral("--render-columns"));
     if (columnPreview >= 0 && columnPreview + 1 < arguments.size()) {
-        const int result = renderColumnPreview(arguments.at(columnPreview + 1));
+        // 可选的第 3 个参数：卡片宽度（检查加宽后的列宽分配）
+        const int cardWidth = (columnPreview + 2 < arguments.size())
+            ? arguments.at(columnPreview + 2).toInt()
+            : 760;
+        const int result = renderColumnPreview(arguments.at(columnPreview + 1), cardWidth);
         if (g_logFile)
             g_logFile->flush();
         return result;

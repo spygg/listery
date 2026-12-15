@@ -63,6 +63,10 @@ public:
     bool pinResults() const;
     void setPinResults(bool on);
 
+    /** 面板宽度（像素）：用户拖动卡片左右边缘调整后的值，下次启动沿用。 */
+    int panelWidth() const;
+    void setPanelWidth(int width);
+
     /** 智能调度：可执行程序很少或没有的分区自动降低扫描频率。 */
     bool smartSchedule() const;
     void setSmartSchedule(bool on);

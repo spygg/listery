@@ -23,6 +23,7 @@ const char *kKeyAutoScan = "index/autoScanOnStartup";
 const char *kKeyRescanMinutes = "index/rescanIntervalMinutes";
 const char *kKeyHideOnFocusLost = "ui/hideWhenFocusLost";
 const char *kKeyPinResults = "ui/pinResults";
+const char *kKeyPanelWidth = "ui/panelWidth";
 const char *kKeySmartSchedule = "index/smartSchedule";
 const char *kKeyUseLocate = "index/useLocateIndex";
 const char *kKeyAutoUpdate = "update/autoCheck";
@@ -273,6 +274,18 @@ bool AppSettings::pinResults() const
 void AppSettings::setPinResults(bool on)
 {
     m_settings->setValue(QString::fromLatin1(kKeyPinResults), on);
+    m_settings->sync();
+}
+
+int AppSettings::panelWidth() const
+{
+    // 面板宽度的合法范围：太窄底栏挤不下，太宽超出屏幕。真正的上下限由窗口按屏幕再钳一次。
+    return qBound(400, m_settings->value(QString::fromLatin1(kKeyPanelWidth), 760).toInt(), 4000);
+}
+
+void AppSettings::setPanelWidth(int width)
+{
+    m_settings->setValue(QString::fromLatin1(kKeyPanelWidth), qBound(400, width, 4000));
     m_settings->sync();
 }
 

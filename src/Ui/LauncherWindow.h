@@ -8,7 +8,6 @@
 #include <QWidget>
 
 class QFrame;
-class QLabel;
 class QLineEdit;
 class QListView;
 class QMenu;
@@ -16,6 +15,8 @@ class QAction;
 class QTimer;
 class QToolButton;
 class AppSettings;
+class ElidedLabel;
+class PanelResizeGrip;
 class PluginHost;
 class ResultModel;
 class ResultColumnHeader;
@@ -55,12 +56,21 @@ public:
     /** 界面语言切换后刷新占位提示与底栏快捷键说明（状态栏由宿主重新设置）。 */
     void retranslateUi();
 
+    /** 面板宽度（像素）：用户可以拖动卡片左右边缘自由调整，这里读写当前值。 */
+    int panelWidth() const { return m_panelWidth; }
+    /** 设置面板宽度（会被上下限钳制）；自检与设置界面都用它。 */
+    void setPanelWidth(int width);
+    /** 面板宽度的下限（再窄底栏就挤不下了）。 */
+    static int minimumPanelWidth();
+    /** 面板宽度的上限：不超过所在屏幕的可用宽度。 */
+    int maximumPanelWidth() const;
+
     /** 离屏预览用：直接设置输入框内容并触发一次检索（不改变窗口可见性）。 */
     void setQueryForPreview(const QString &query);
 
     /** 插件宿主：设置后面板才能进入插件模式。 */
     void setPluginHost(PluginHost *host);
-    /** 设置对象用于持久化用户拖动后的列宽；不设置时列宽只在本次会话有效。 */
+    /** 设置对象用于持久化用户拖动后的列宽与面板宽度；不设置时只在本次会话有效。 */
     void setSettings(AppSettings *settings);
 
     /** 进入插件模式并弹出面板（由插件热键触发）。 */
@@ -121,6 +131,17 @@ private:
     /** 表头列宽被拖动：预览时只同步几何，松手后写设置。 */
     void columnsResized(const QVector<ResultColumn> &columns, bool committed);
 
+    /** 拖动边缘把手：按左右两侧分别锚定，宽度实时生效。 */
+    void beginPanelResize(bool leftEdge, int globalX);
+    void updatePanelResize(bool leftEdge, int globalX);
+    void finishPanelResize();
+    /** 把把手摆到卡片左右边缘（卡片宽度随面板宽度变化）。 */
+    void layoutResizeGrips();
+    /** 面板宽度变化后重新摆放把手并通知列视图重算弹性列。 */
+    void applyPanelWidth(int width, bool keepRightEdge);
+    /** 双击把手：恢复默认宽度。 */
+    void resetPanelWidth();
+
     /** 列标识：优先用插件排序键，退化到列名（老插件没有排序键）。 */
     QString columnKey(const ResultColumn &column) const;
     /** 把用户自定义列宽覆盖到插件本次提交的列定义上。 */
@@ -138,7 +159,13 @@ private:
     bool m_hideOnFocusLost = true;
     /** 固定面板：选择结果 / 失焦后都不隐藏；Esc 仍强制关闭。 */
     bool m_pinned = false;
-    /** 当前排序列与方向（表头箭头用；插件在列 spec 里也会回报一次）。 */
+    /** 面板宽度（像素）：用户可拖动卡片左右边缘调整，默认 760。 */
+    int m_panelWidth = 760;
+    /** 拖动把手按下时的锚点：左边缘拖动锚住右边缘，右边缘拖动锚住左边缘。 */
+    bool m_resizeLeftEdge = false;
+    int m_resizeAnchorX = 0;
+    int m_resizeStartWidth = 0;
+    bool m_resizing = false;    /** 当前排序列与方向（表头箭头用；插件在列 spec 里也会回报一次）。 */
     QString m_sortKey;
     bool m_sortAscending = true;
     /** 右键菜单打开期间禁止失焦自动隐藏，避免嵌套事件循环里模型被清空。 */
@@ -156,7 +183,10 @@ private:
     ResultColumnHeader *m_columnHeader = nullptr;
     ResultModel *m_model = nullptr;
     QWidget *m_footer = nullptr;
-    QLabel *m_status = nullptr;
-    QLabel *m_hints = nullptr;
+    ElidedLabel *m_status = nullptr;
+    ElidedLabel *m_hints = nullptr;
+    /** 卡片左右边缘的拖动把手：按住拖动可改变面板宽度。 */
+    PanelResizeGrip *m_leftGrip = nullptr;
+    PanelResizeGrip *m_rightGrip = nullptr;
     QTimer *m_debounce = nullptr;
 };

@@ -6,6 +6,8 @@
 #include "Core/QtCompat.h"
 #include "Core/SearchService.h"
 #include "Platform/WindowUtils.h"
+#include "Ui/ElidedLabel.h"
+#include "Ui/PanelResizeGrip.h"
 #include "Ui/ResultColumns.h"
 #include "Ui/ResultDelegate.h"
 #include "Ui/ResultModel.h"
@@ -32,7 +34,8 @@
 #include <QVBoxLayout>
 
 namespace {
-const int kPanelWidth = 760;
+/** 面板默认宽度（窗口宽度，含左右阴影留白）。 */
+const int kDefaultPanelWidth = 760;
 const int kEditHeight = 62;
 const int kRowHeight = 54;
 const int kShadowMarginX = 26;
@@ -41,6 +44,14 @@ const int kShadowMarginBottom = 26;
 const int kFooterHeight = 36;
 /** 卡片自身的上下边框（QFrame 1px × 2）：布局的最小高度会把它算进去，手算时也要计入。 */
 const int kCardBorder = 2;
+/**
+ * 面板宽度的下限：底栏的快捷键提示是一整行中文，再窄就换行/截断了。
+ * 底栏两个标签换成了 ElidedLabel（minimumSizeHint 宽度为 0），
+ * 否则布局的最小宽度会把窗口撑到这个下限之外，用户就再也拖不窄了。
+ */
+const int kMinPanelWidth = 520;
+/** 边缘拖拽把手的命中宽度（画出来的竖条比它细）。 */
+const int kGripHitWidth = 10;
 /**
  * 插件一次最多返回多少条结果。
  * 程序检索仍按“最大候选数”显示前几条；插件（尤其是文件搜索）要求把命中都列出来，
@@ -101,7 +112,9 @@ LauncherWindow::LauncherWindow(SearchService *service, int maxResults, QWidget *
                    | Qt::NoDropShadowWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setWindowTitle(QStringLiteral("Listery"));
-    setFixedWidth(kPanelWidth);
+    // 面板宽度不再写死：用户可以拖动卡片左右边缘自由调整，这里只给出下限。
+    setMinimumWidth(minimumPanelWidth());
+    m_panelWidth = kDefaultPanelWidth;
 
     m_debounce = new QTimer(this);
     m_debounce->setSingleShot(true);
@@ -228,19 +241,52 @@ void LauncherWindow::buildUi()
     footerLayout->setContentsMargins(20, 0, 18, 0);
     footerLayout->setSpacing(12);
 
-    m_status = new QLabel(m_footer);
+    // 底栏两个标签都用 ElidedLabel：面板宽度可以拖动后，它们随时可能被挤窄，
+    // 省略号比生硬截断好看，而且不会把窗口的最小宽度顶起来。
+    m_status = new ElidedLabel(tr("索引尚未建立"), m_footer);
     m_status->setObjectName(QStringLiteral("statusLabel"));
-    m_status->setText(tr("索引尚未建立"));
     m_status->setMaximumWidth(420);
     footerLayout->addWidget(m_status);
     footerLayout->addStretch(1);
 
-    m_hints = new QLabel(m_footer);
+    m_hints = new ElidedLabel(
+        tr("↑↓ 选择 · 单击/Enter 运行 · Ctrl+Enter 定位 · Shift+Enter 管理员 · Esc 隐藏"),
+        m_footer);
     m_hints->setObjectName(QStringLiteral("hintLabel"));
     m_hints->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_hints->setText(tr("↑↓ 选择 · 单击/Enter 运行 · Ctrl+Enter 定位 · Shift+Enter 管理员 · Esc 隐藏"));
     footerLayout->addWidget(m_hints);
     cardLayout->addWidget(m_footer);
+
+    // 卡片左右边缘各放一个拖拽把手：面板是无边框窗口，没有系统边框可以拖，
+    // 自己画把手才能让用户自由调整面板宽度（文件搜索的路径列太宽时需要）。
+    // 把手不是布局里的成员，位置由 layoutResizeGrips() 跟随卡片尺寸摆。
+    m_leftGrip = new PanelResizeGrip(true, m_card);
+    m_rightGrip = new PanelResizeGrip(false, m_card);
+    connect(m_leftGrip, &PanelResizeGrip::dragStarted, this, [this](int globalX) {
+        beginPanelResize(true, globalX);
+    });
+    connect(m_leftGrip, &PanelResizeGrip::dragMoved, this, [this](int globalX) {
+        updatePanelResize(true, globalX);
+    });
+    connect(m_leftGrip, &PanelResizeGrip::dragEnded, this, [this]() {
+        finishPanelResize();
+    });
+    connect(m_leftGrip, &PanelResizeGrip::doubleClicked, this, [this]() {
+        resetPanelWidth();
+    });
+    connect(m_rightGrip, &PanelResizeGrip::dragStarted, this, [this](int globalX) {
+        beginPanelResize(false, globalX);
+    });
+    connect(m_rightGrip, &PanelResizeGrip::dragMoved, this, [this](int globalX) {
+        updatePanelResize(false, globalX);
+    });
+    connect(m_rightGrip, &PanelResizeGrip::dragEnded, this, [this]() {
+        finishPanelResize();
+    });
+    connect(m_rightGrip, &PanelResizeGrip::doubleClicked, this, [this]() {
+        resetPanelWidth();
+    });
+    layoutResizeGrips();
 
     setStyleSheet(QStringLiteral(R"(
         #launcherCard {
@@ -340,6 +386,102 @@ void LauncherWindow::setPluginHost(PluginHost *host)
 void LauncherWindow::setSettings(AppSettings *settings)
 {
     m_settings = settings;
+    if (m_settings)
+        setPanelWidth(m_settings->panelWidth());
+}
+
+int LauncherWindow::minimumPanelWidth()
+{
+    return kMinPanelWidth;
+}
+
+int LauncherWindow::maximumPanelWidth() const
+{
+    // 与 placeCenterTop 用同一块屏幕（鼠标所在屏）判断上限，
+    // 否则面板可能被拖到屏幕外面还拉不回来。
+    QScreen *screen = listeryScreenAtCursor();
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return 1600;
+    return qMax(minimumPanelWidth(), screen->availableGeometry().width());
+}
+
+void LauncherWindow::setPanelWidth(int width)
+{
+    applyPanelWidth(width, false);
+}
+
+void LauncherWindow::applyPanelWidth(int width, bool keepRightEdge)
+{
+    const int clamped = qBound(minimumPanelWidth(), width, maximumPanelWidth());
+    if (clamped == m_panelWidth)
+        return;
+
+    const int previousWidth = m_panelWidth;
+    m_panelWidth = clamped;
+
+    // 高度与结果条数无关，拖动时保持不变；只改宽度。
+    const int currentHeight = height();
+    if (keepRightEdge) {
+        // 拖左边时锚住右边缘：窗口整体向左让出新增的宽度，右边缘纹丝不动。
+        move(x() + (previousWidth - clamped), y());
+    }
+    resize(clamped, currentHeight);
+    layoutResizeGrips();
+    // 列视图里的弹性列（路径等）按可用宽度分配，宽度变了要重画一次。
+    if (m_list)
+        m_list->viewport()->update();
+    if (m_columnHeader)
+        m_columnHeader->update();
+}
+
+void LauncherWindow::resetPanelWidth()
+{
+    setPanelWidth(kDefaultPanelWidth);
+    if (m_settings)
+        m_settings->setPanelWidth(m_panelWidth);
+}
+
+void LauncherWindow::beginPanelResize(bool leftEdge, int globalX)
+{
+    m_resizeLeftEdge = leftEdge;
+    m_resizeAnchorX = globalX;
+    m_resizeStartWidth = m_panelWidth;
+    m_resizing = true;
+}
+
+void LauncherWindow::updatePanelResize(bool leftEdge, int globalX)
+{
+    if (!m_resizing)
+        return;
+    const int delta = globalX - m_resizeAnchorX;
+    // 左边往外拖 → 变宽；右边往外拖 → 变宽。
+    const int width = leftEdge ? m_resizeStartWidth - delta : m_resizeStartWidth + delta;
+    applyPanelWidth(width, leftEdge);
+}
+
+void LauncherWindow::finishPanelResize()
+{
+    if (!m_resizing)
+        return;
+    m_resizing = false;
+    // 宽度没变就不写盘：用户可能只是点了一下把手
+    if (m_settings && m_panelWidth != m_resizeStartWidth)
+        m_settings->setPanelWidth(m_panelWidth);
+}
+
+void LauncherWindow::layoutResizeGrips()
+{
+    if (!m_card || !m_leftGrip || !m_rightGrip)
+        return;
+    const int cardWidth = m_card->width();
+    const int cardHeight = m_card->height();
+    m_leftGrip->setGeometry(0, 0, kGripHitWidth, cardHeight);
+    m_rightGrip->setGeometry(qMax(0, cardWidth - kGripHitWidth), 0, kGripHitWidth, cardHeight);
+    // 把手要压在输入框/列表上面，否则点不到。
+    m_leftGrip->raise();
+    m_rightGrip->raise();
 }
 
 QString LauncherWindow::columnKey(const ResultColumn &column) const
@@ -870,11 +1012,16 @@ void LauncherWindow::updateGeometryForResults(int rowCount)
 
     // 先清掉最小高度再 resize：布局一旦把 minimumHeight 抬起来，resize() 会被钳住
     setMinimumHeight(0);
-    resize(kPanelWidth, contentHeight + kShadowMarginTop + kShadowMarginBottom);
+    resize(m_panelWidth, contentHeight + kShadowMarginTop + kShadowMarginBottom);
 }
 
 bool LauncherWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_card && event->type() == QEvent::Resize) {
+        // 卡片尺寸随面板宽度变化，把手要跟着挪到新的左右边缘。
+        layoutResizeGrips();
+    }
+
     if (watched == m_edit && event->type() == QEvent::KeyPress) {
         QKeyEvent *keyEvent = static_cast<QKeyEvent *>(event);
         switch (keyEvent->key()) {

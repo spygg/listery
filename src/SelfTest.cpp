@@ -16,6 +16,7 @@
 #include "Platform/WindowUtils.h"
 #include "Core/QtCompat.h"
 #include "Ui/LauncherWindow.h"
+#include "Ui/PanelResizeGrip.h"
 #include "Ui/ResultColumns.h"
 
 #ifdef LISTERY_WITH_BREAKPAD
@@ -832,6 +833,144 @@ int SelfTest::run()
             QApplication::sendEvent(&legacyHeader, &release);
         }
         check(clicked == -1, QStringLiteral("无排序键的旧列点击后不触发排序"));
+    }
+
+    // ---- 面板宽度：拖动手把调整 + 上下限钳制 + 持久化 ----
+    {
+        AppSettings panelSettings;
+        const int originalPanelWidth = panelSettings.panelWidth();
+        // 从一个确定的宽度出发，避免受上一次运行留下的配置影响
+        panelSettings.setPanelWidth(760);
+
+        LauncherWindow resizeWindow(&service, 10);
+        resizeWindow.setAttribute(Qt::WA_DontShowOnScreen, true);
+        resizeWindow.show();
+        resizeWindow.setSettings(&panelSettings);
+        resizeWindow.setQueryForPreview(QStringLiteral("alpha"));
+        resizeWindow.waitForSearch(3000);
+
+        check(resizeWindow.panelWidth() == 760,
+              QStringLiteral("面板默认宽度 760（实际 %1）").arg(resizeWindow.panelWidth()));
+        check(resizeWindow.width() == 760,
+              QStringLiteral("窗口宽度跟随面板宽度 760（实际 %1）").arg(resizeWindow.width()));
+
+        // 拖右边缘把手：宽度跟着鼠标走
+        PanelResizeGrip *rightGrip = resizeWindow.findChild<PanelResizeGrip *>(
+            QStringLiteral("panelResizeGripRight"));
+        PanelResizeGrip *leftGrip = resizeWindow.findChild<PanelResizeGrip *>(
+            QStringLiteral("panelResizeGripLeft"));
+        check(rightGrip != nullptr && leftGrip != nullptr,
+              QStringLiteral("卡片左右边缘各有一个拖拽把手"));
+
+        if (rightGrip) {
+            const int startWidth = resizeWindow.panelWidth();
+            const QPoint localStart = rightGrip->rect().center();
+            const QPoint globalStart = rightGrip->mapToGlobal(localStart);
+            const QPoint globalMoved = globalStart + QPoint(60, 0);
+            QMouseEvent press(QEvent::MouseButtonPress, localStart, globalStart, Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent move(QEvent::MouseMove, localStart, globalMoved, Qt::NoButton,
+                             Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, localStart, globalMoved,
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(rightGrip, &press);
+            QApplication::sendEvent(rightGrip, &move);
+            QApplication::sendEvent(rightGrip, &release);
+
+            const int expected = qBound(LauncherWindow::minimumPanelWidth(), startWidth + 60,
+                                        resizeWindow.maximumPanelWidth());
+            check(resizeWindow.panelWidth() == expected,
+                  QStringLiteral("拖右边缘把手把面板宽度调到 %1（期望 %2）")
+                      .arg(resizeWindow.panelWidth()).arg(expected));
+            check(resizeWindow.width() == expected,
+                  QStringLiteral("窗口宽度同步为 %1（期望 %2）")
+                      .arg(resizeWindow.width()).arg(expected));
+            check(panelSettings.panelWidth() == expected,
+                  QStringLiteral("松手后面板宽度写入设置（%1）").arg(panelSettings.panelWidth()));
+        }
+
+        // 拖左边缘把手：右边缘保持不动，宽度同样跟着走
+        if (leftGrip) {
+            const int startWidth = resizeWindow.panelWidth();
+            const int rightEdgeBefore = resizeWindow.x() + resizeWindow.width();
+            const QPoint localStart = leftGrip->rect().center();
+            const QPoint globalStart = leftGrip->mapToGlobal(localStart);
+            const QPoint globalMoved = globalStart - QPoint(40, 0);
+            QMouseEvent press(QEvent::MouseButtonPress, localStart, globalStart, Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent move(QEvent::MouseMove, localStart, globalMoved, Qt::NoButton,
+                             Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, localStart, globalMoved,
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(leftGrip, &press);
+            QApplication::sendEvent(leftGrip, &move);
+            QApplication::sendEvent(leftGrip, &release);
+
+            const int expected = qBound(LauncherWindow::minimumPanelWidth(), startWidth + 40,
+                                        resizeWindow.maximumPanelWidth());
+            check(resizeWindow.panelWidth() == expected,
+                  QStringLiteral("拖左边缘把手把面板宽度调到 %1（期望 %2）")
+                      .arg(resizeWindow.panelWidth()).arg(expected));
+            check(resizeWindow.x() + resizeWindow.width() == rightEdgeBefore,
+                  QStringLiteral("拖左边缘时右边缘保持不动"));
+        }
+
+        // 双击把手：恢复默认宽度
+        if (rightGrip) {
+            const QPoint localStart = rightGrip->rect().center();
+            const QPoint globalStart = rightGrip->mapToGlobal(localStart);
+            QMouseEvent doubleClick(QEvent::MouseButtonDblClick, localStart, globalStart,
+                                    Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(rightGrip, &doubleClick);
+            check(resizeWindow.panelWidth() == 760,
+                  QStringLiteral("双击把手恢复默认宽度 760（实际 %1）")
+                      .arg(resizeWindow.panelWidth()));
+        }
+
+        // 上下限钳制
+        resizeWindow.setPanelWidth(10);
+        check(resizeWindow.panelWidth() == LauncherWindow::minimumPanelWidth(),
+              QStringLiteral("面板宽度下限被钳到 %1（实际 %2）")
+                  .arg(LauncherWindow::minimumPanelWidth()).arg(resizeWindow.panelWidth()));
+        resizeWindow.setPanelWidth(100000);
+        check(resizeWindow.panelWidth() == resizeWindow.maximumPanelWidth(),
+              QStringLiteral("面板宽度上限不超过屏幕（%1）").arg(resizeWindow.panelWidth()));
+        check(resizeWindow.width() == resizeWindow.panelWidth(),
+              QStringLiteral("钳制后窗口宽度与面板宽度一致"));
+
+        // 面板变宽后，列视图里的弹性列（路径）跟着变宽
+        QVector<ResultColumn> flexColumns;
+        ResultColumn nameColumn;
+        nameColumn.label = QStringLiteral("名称");
+        nameColumn.sortKey = QStringLiteral("name");
+        ResultColumn pathColumn;
+        pathColumn.label = QStringLiteral("路径");
+        pathColumn.sortKey = QStringLiteral("path");
+        ResultColumn sizeColumn;
+        sizeColumn.label = QStringLiteral("大小");
+        sizeColumn.width = 92;
+        sizeColumn.sortKey = QStringLiteral("size");
+        flexColumns << nameColumn << pathColumn << sizeColumn;
+        const QVector<QRect> narrowCells =
+            resultColumnRects(QRect(0, 0, 700, 30), flexColumns);
+        const QVector<QRect> wideCells =
+            resultColumnRects(QRect(0, 0, 1300, 30), flexColumns);
+        check(narrowCells.size() == 3 && wideCells.size() == 3
+                  && wideCells.at(1).width() > narrowCells.at(1).width(),
+              QStringLiteral("面板变宽后弹性列（路径）从 %1 加宽到 %2")
+                  .arg(narrowCells.size() > 1 ? narrowCells.at(1).width() : 0)
+                  .arg(wideCells.size() > 1 ? wideCells.at(1).width() : 0));
+
+        // 持久化：新窗口读设置后恢复上次拖动留下的宽度
+        const int remembered = panelSettings.panelWidth();
+        LauncherWindow restored(&service, 10);
+        restored.setAttribute(Qt::WA_DontShowOnScreen, true);
+        restored.setSettings(&panelSettings);
+        check(restored.panelWidth() == remembered,
+              QStringLiteral("重新打开面板时恢复上次宽度 %1（实际 %2）")
+                  .arg(remembered).arg(restored.panelWidth()));
+
+        panelSettings.setPanelWidth(originalPanelWidth);
     }
 
     // 连续输入两次：只允许最新一次请求的结果落进列表
