@@ -72,7 +72,11 @@ void PanelResizeGrip::mouseDoubleClickEvent(QMouseEvent *event)
     QWidget::mouseDoubleClickEvent(event);
 }
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+void PanelResizeGrip::enterEvent(QEnterEvent *event)
+#else
 void PanelResizeGrip::enterEvent(QEvent *event)
+#endif
 {
     m_hovered = true;
     update();

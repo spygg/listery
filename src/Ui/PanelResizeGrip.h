@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QWidget>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+class QEnterEvent; // Qt6 起 enterEvent 的参数从 QEvent* 换成了 QEnterEvent*
+#endif
 
 /**
  * 面板边缘的横向拖动把手。
@@ -30,7 +33,11 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    void enterEvent(QEnterEvent *event) override;
+#else
     void enterEvent(QEvent *event) override;
+#endif
     void leaveEvent(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
 
